@@ -277,10 +277,18 @@ def test_bin():
     first = binned.peekitem(0)
     last = binned.peekitem()
 
-    assert len(binned) == 7
+    # the mask ends in the middle of the last week, which counts too
+    assert len(binned) == 8
     assert first[0] == datetime.datetime(2018, 12, 10, 0, 0)
-    assert last[0] == datetime.datetime(2019, 1, 21, 0, 0)
-    assert int(last[1][5]) == 30581
+    assert last[0] == datetime.datetime(2019, 1, 28, 0, 0)
+    assert int(binned[datetime.datetime(2019, 1, 21, 0, 0)][5]) == 30581
+
+    masked_time = sum(
+        (t1 - t0 for t0, t1, _ in mask.iterperiods(value=True)),
+        datetime.timedelta(),
+    )
+    total = sum(histogram.total() for histogram in binned.values())
+    assert total == pytest.approx(masked_time.total_seconds())
 
 
 def test_rebin():
@@ -345,7 +353,8 @@ def test_radd():
 
     assert list(ts3.items()) == [(-1, 1), (0, 2), (2, 0), (3, 2), (4, 0)]
 
-    pytest.raises(TypeError, ts3.__radd__, 1)
+    assert sum([ts1, ts2]) == ts3
+    assert (1 + ts3).items() == [(t, 1 + v) for t, v in ts3]
 
 
 def test_repr():

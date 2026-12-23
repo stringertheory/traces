@@ -132,4 +132,5 @@ def test_sample_interval_index():
     sr = ts.sample_interval(sampling_period=timedelta(days=1))
     sr2 = ts.sample_interval(idx=idx)
 
-    assert_series_equal(sr, sr2)
+    # pandas 3 writes the frequency of these two in a different way
+    assert_series_equal(sr, sr2, check_freq=False)

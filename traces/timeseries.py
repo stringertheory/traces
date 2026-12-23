@@ -5,16 +5,84 @@ http://en.wikipedia.org/wiki/Unevenly_spaced_time_series
 
 """
 
-import contextlib
+import bisect
 import csv
 import datetime
 import itertools
+import numbers
+import operator
 import warnings
+from fractions import Fraction
 
 from . import histogram, infinity, operations, plot, utils
 from .sorted_dict import SortedDict
 
 NotGiven = object()
+
+
+def _is_truthy(_t0, _t1, value):
+    return bool(value)
+
+
+def _as_duration(value, time):
+    """Convert a number of seconds or a timedelta to a duration that can
+    be added to `time`.
+
+    """
+    if isinstance(time, datetime.date):
+        if not isinstance(value, datetime.timedelta):
+            return datetime.timedelta(seconds=float(value))
+        return value
+
+    value = utils.duration_to_number(value)
+    if (
+        isinstance(time, numbers.Integral)
+        and isinstance(value, float)
+        and value.is_integer()
+    ):
+        # adding a float to a large integer loses the last digits
+        return int(value)
+    return value
+
+
+def _as_number(text):
+    """Convert to a number if possible."""
+    for number in (int, float):
+        try:
+            return number(text)
+        except ValueError:
+            continue
+    return text
+
+
+def _function_of_defaults(function, x, y):
+    """The default for the result of an operation. If the function doesn't
+    work for the defaults, then the result isn't known.
+
+    """
+    try:
+        return function(x, y)
+    except Exception:
+        return None
+
+
+def _nan_or(function, weighted):
+    values = [value for value, _ in weighted]
+    # NaN has no order, so max and min would depend on where it is
+    return next((v for v in values if v != v), None) or function(values)
+
+
+def _weighted_max(weighted):
+    return _nan_or(max, weighted)
+
+
+def _weighted_min(weighted):
+    return _nan_or(min, weighted)
+
+
+def _weighted_mean(weighted):
+    total = sum(duration for _, duration in weighted)
+    return sum(value * duration for value, duration in weighted) / total
 
 
 class TimeSeries:
@@ -43,6 +111,10 @@ class TimeSeries:
     series: sums, difference, logical operators and such.
 
     """
+
+    # Let `numpy.float64(2) * ts` use the operators of this class. Without
+    # this, numpy would treat the series as an array of (time, value) rows.
+    __array_ufunc__ = None
 
     def __init__(self, data=None, default=None):
         self._d = SortedDict(data)
@@ -84,6 +156,9 @@ class TimeSeries:
             return self.last_value()
         else:
             left_time, left_value = self._d.peekitem(left_index)
+            if time == left_time:
+                # exactly at a measurement, so the next value has no say
+                return left_value
             right_time, right_value = self._d.peekitem(right_index)
             t = self.scaled_time(left_time, right_time, time)
             return self.linear_interpolate(left_value, right_value, t)
@@ -200,25 +275,30 @@ class TimeSeries:
 
         Args:
             data: An iterable of (time, value) pairs or a dictionary.
-            compact: If True, discard consecutive entries with the
-                same value. The first entry is kept if it differs
-                from the current default. Only meaningful when data
-                is in time-sorted order.
+            compact: If True, leave out new entries that only repeat
+                the value the time series already has just before that
+                time. The value at any time is the same as with
+                compact=False.
 
         """
         if not compact:
             self._d.update(data)
             return
 
-        if isinstance(data, dict):
-            data = data.items()
-
-        previous_value = self.default
+        new = SortedDict(data)
+        times = self._d.keys()
+        index, value = 0, self.default
         filtered = []
-        for t, v in data:
-            if v != previous_value:
-                filtered.append((t, v))
-                previous_value = v
+        for t, new_value in new.items():
+            # find the value just before t, unless it's another new one
+            while index < len(times) and times[index] < t:
+                previous = times[index]
+                if previous not in new:
+                    value = self._d[previous]
+                index += 1
+            if new_value != value or t in self._d:
+                filtered.append((t, new_value))
+            value = new_value
         self._d.update(filtered)
 
     def set_interval(self, start, end, value, compact=False):
@@ -261,14 +341,17 @@ class TimeSeries:
         end_value = self[end]
 
         # delete all intermediate items between start and end
-        if hasattr(self._d, "delete_range"):
-            self._d.delete_range(start, end, inclusive=(False, False))
-        else:
-            for t in list(self._d.irange(start, end, inclusive=(False, False))):
-                del self._d[t]
+        self._delete_range(start, end, inclusive=(False, False))
 
         self.set(start, value, compact)
         self.set(end, end_value, compact)
+
+    def _delete_range(self, start, end, inclusive):
+        if hasattr(self._d, "delete_range"):
+            self._d.delete_range(start, end, inclusive=inclusive)
+        else:
+            for t in list(self._d.irange(start, end, inclusive=inclusive)):
+                del self._d[t]
 
     def compact(self):
         """Convert this instance to a "compact" version: the value
@@ -372,8 +455,13 @@ class TimeSeries:
         won't raise KeyError if there are no points in the interval.
 
         Args:
-            start: The start time of the interval (inclusive)
-            end: The end time of the interval (exclusive)
+            start: The start time of the interval (inclusive). If None,
+                there is no lower limit.
+            end: The end time of the interval (exclusive). If None,
+                there is no upper limit.
+
+        Raises:
+            ValueError: If start is equal to or after end
 
         Examples:
             >>> ts = TimeSeries()
@@ -383,9 +471,10 @@ class TimeSeries:
             >>> ts.remove_points_from_interval(4, 7)
             >>> # Now ts contains only points at t=0 and t=10
         """
-        for s, _e, _v in self.iterperiods(start, end):
-            with contextlib.suppress(KeyError):
-                del self._d[s]
+        if start is not None and end is not None and start >= end:
+            msg = f"start can't be >= end ({start} >= {end})"
+            raise ValueError(msg)
+        self._delete_range(start, end, inclusive=(True, False))
 
     def n_measurements(self):
         """Return the number of measurements in the time series."""
@@ -464,7 +553,7 @@ class TimeSeries:
         #  third cursor -->        *
         for stream_index, stream in enumerate(streams):
             for _ in range(stream_index):
-                next(stream)
+                next(stream, None)
 
         # now, zip the offset streams back together to yield tuples,
         # in the n=3 example it would yield:
@@ -505,9 +594,7 @@ class TimeSeries:
         # todo: add mask argument here.
         # todo: check whether this can be simplified with newer SortedDict
 
-        start, end, mask = self._check_boundaries(
-            start, end, allow_infinite=False
-        )
+        start, end = self._check_span(start, end)
 
         value_function = self._value_function(value)
 
@@ -531,7 +618,7 @@ class TimeSeries:
             # set start point to the end of this interval for next
             # iteration
             interval_t0 = interval_t1
-            interval_value = self[interval_t0]
+            interval_value = self._d[interval_t0]
 
         # yield the time, duration, and value of the final period
         if interval_t0 < end and value_function(
@@ -544,9 +631,7 @@ class TimeSeries:
         `start` and `end` (always starting at `start`)
 
         """
-        start, end, mask = self._check_boundaries(
-            start, end, allow_infinite=True
-        )
+        start, end = self._check_span(start, end, allow_infinite=True)
 
         result = TimeSeries(default=self.default)
         for t0, t1, value in self.iterperiods(start, end):  # noqa: B007
@@ -556,38 +641,72 @@ class TimeSeries:
 
         return result
 
+    @staticmethod
+    def _masked_periods(mask):
+        """Yield the (start, end) of each longest period in which the mask
+        is truthy, however many measurements the mask has in it.
+
+        """
+        period = None
+        for t0, t1, _ in mask.iterperiods(value=_is_truthy):
+            if period is not None and period[1] == t0:
+                period = period[0], t1
+            else:
+                if period is not None:
+                    yield period
+                period = t0, t1
+        if period is not None:
+            yield period
+
     def _check_regularization(self, start, end, sampling_period=None):
         # only do these checks if sampling period is given
-        if sampling_period is not None:
-            # cast to both seconds and timedelta for error checking
-            if isinstance(sampling_period, datetime.timedelta):
-                sampling_period_seconds = sampling_period.total_seconds()
-                sampling_period_timedelta = sampling_period
-            else:
-                sampling_period_seconds = sampling_period
-                sampling_period_timedelta = datetime.timedelta(
-                    seconds=sampling_period
-                )
+        if sampling_period is None:
+            return None
 
-            if sampling_period_seconds <= 0:
-                msg = "sampling_period must be > 0"
-                raise ValueError(msg)
+        is_date = isinstance(start, datetime.date)
+        sampling_period = _as_duration(sampling_period, start)
 
-            if sampling_period_seconds > utils.duration_to_number(end - start):
-                msg = (
-                    "sampling_period "
-                    "is greater than the duration between "
-                    "start and end."
-                )
-                raise ValueError(msg)
+        if utils.duration_to_number(sampling_period) <= 0:
+            msg = "sampling_period must be > 0"
+            raise ValueError(msg)
 
-            sampling_period = (
-                sampling_period_timedelta
-                if isinstance(start, datetime.date)
-                else sampling_period_seconds
+        duration = end - start
+        if duration in (infinity.inf, -infinity.inf):
+            msg = "start and end must be finite"
+            raise ValueError(msg)
+
+        if sampling_period > duration:
+            msg = (
+                "sampling_period "
+                "is greater than the duration between "
+                "start and end."
             )
+            raise ValueError(msg)
+
+        if (
+            is_date
+            and not isinstance(start, datetime.datetime)
+            and sampling_period % datetime.timedelta(days=1)
+        ):
+            msg = "sampling_period must be whole days if the times are dates"
+            raise ValueError(msg)
 
         return sampling_period
+
+    @staticmethod
+    def _regular_times(start, end, sampling_period):
+        """Yield start, start + sampling_period, ... up to and including
+        end.
+
+        """
+        # multiply instead of adding up, because rounding errors would add
+        # up too: ten steps of 0.1 have to get to 1.0
+        time = start
+        n_steps = 0
+        while time <= end:
+            yield time
+            n_steps += 1
+            time = start + n_steps * sampling_period
 
     def sample(
         self,
@@ -597,23 +716,45 @@ class TimeSeries:
         interpolate="previous",
         mask=None,
     ):
-        """Sampling at regular time periods."""
-        start, end, mask = self._check_boundaries(start, end)
+        """Sampling at regular time periods.
+
+        Args:
+
+            sampling_period: The time between samples, in seconds if
+                the times are datetimes and this is a number.
+
+            start (optional): Time of the first sample. By default, the
+                first time point will be used.
+
+            end (optional): No samples are taken after this time, but
+                there can be one at exactly this time. By default, the
+                last time point will be used.
+
+            interpolate (str, optional): "previous" (default) or
+                "linear", see `get`.
+
+            mask (:obj:`TimeSeries`, optional): Only sample while the
+                mask is truthy. Sampling starts again at the start of
+                each period in which it is.
+
+        Returns:
+
+            A list of (time, value) pairs.
+
+        """
+        start, end, mask = self._check_boundaries(start, end, mask=mask)
 
         sampling_period = self._check_regularization(
             start, end, sampling_period
         )
 
-        result = []
-        for start, end, _ in mask.iterperiods(value=True):
-            current_time = start
-            while current_time <= end:
-                value = self.get(current_time, interpolate=interpolate)
-                result.append((current_time, value))
-                current_time += sampling_period
-        return result
+        return [
+            (time, self.get(time, interpolate=interpolate))
+            for t0, t1 in self._masked_periods(mask)
+            for time in self._regular_times(t0, t1, sampling_period)
+        ]
 
-    def sample_interval(  # noqa: C901
+    def sample_interval(
         self,
         sampling_period=None,
         start=None,
@@ -644,7 +785,7 @@ class TimeSeries:
             raise ImportError(msg) from error
 
         if idx is None:
-            start, end, mask = self._check_boundaries(start, end)
+            start, end = self._check_span(start, end)
             sampling_period = self._check_regularization(
                 start, end, sampling_period
             )
@@ -653,98 +794,46 @@ class TimeSeries:
                 start, end, freq=sampling_period, inclusive="both"
             )
         else:
-            start, end, mask = self._check_boundaries(idx[0], idx[-1])
+            start, end = self._check_span(idx[0], idx[-1])
+            if not idx.is_monotonic_increasing:
+                msg = "idx must be in increasing order"
+                raise ValueError(msg)
 
-        idx_list = idx.values  # list(idx)
+        # Convert all times to integers, which makes arithmetic faster.
+        # Both need the same unit: it's not always nanoseconds.
+        t0s, _, values = zip(*self.iterperiods(start, end), strict=True)
+        edges = idx.as_unit("ns").asi8.tolist()
+        aware = getattr(idx, "tz", None) is not None
+        times = pd.to_datetime(list(t0s), utc=aware).as_unit("ns")
+        times = [*times.asi8.tolist(), edges[-1]]
 
-        # create all inflexion points
-        def items_in_horizon():
-            # yields all items between start and end as well as start and end
-            yield (start, self[start])
-            for t, v in self.items():
-                if t <= start:
-                    continue
-                if t >= end:
-                    break
-                yield t, v
-            yield (end, self[end])
-
-        inflexion_times, inflexion_values = zip(
-            *items_in_horizon(), strict=False
-        )
-        inflexion_times = pd.DatetimeIndex(inflexion_times)
-
-        # identify all inflexion intervals
-        inflexion_intervals = idx.get_indexer(inflexion_times, method="ffill")
-
-        # convert DatetimeIndex to numpy array for faster indexation
-        inflexion_times = inflexion_times.values
-
-        Np1 = len(idx_list) - 1
-
-        # convert to timestamp
-        # (to make interval arithmetic faster, no need for total_seconds)
-        inflexion_times = inflexion_times.astype("int64")
-        idx_times = idx.astype("int64")
-
-        # initialise init, update and finish functions depending
-        # on the aggregation operator
-        init, update, finish = {
-            "mean": (
-                lambda t, v: 0.0,
-                lambda agg, t0, t1, v: agg + (t1 - t0) * v,
-                lambda agg, t_start, t_end: agg / (t_end - t_start),
-            ),
-            "max": (
-                lambda t, v: v,
-                lambda agg, t0, t1, v: max(agg, v),
-                lambda agg, t_start, t_end: agg,
-            ),
-            "min": (
-                lambda t, v: v,
-                lambda agg, t0, t1, v: min(agg, v),
-                lambda agg, t_start, t_end: agg,
-            ),
+        function = {
+            "mean": _weighted_mean,
+            "max": _weighted_max,
+            "min": _weighted_min,
         }[operation]
 
-        # initialise first interval
-        t_start, t_end = idx_times[0:2]
-        i0, t0, v0 = 0, t_start, self[start]
-        agg = init(t0, v0)
-
         result = []
-        for i1, t1, v1 in zip(
-            inflexion_intervals, inflexion_times, inflexion_values, strict=False
-        ):
-            if i0 != i1:
-                # change of interval
+        first = 0
+        for edge0, edge1 in utils.pairwise(edges):
+            # find the period that contains the start of this interval
+            while times[first + 1] <= edge0 and first < len(values) - 1:
+                first += 1
 
-                # finish previous interval
-                agg = update(agg, t0, t_end, v0)
-                agg = finish(agg, t_start, t_end)
-                result.append((idx_list[i0], agg))
+            weighted = []
+            index = first
+            while index < len(values) and times[index] < edge1:
+                duration = min(times[index + 1], edge1) - max(
+                    times[index], edge0
+                )
+                if values[index] is not None and duration > 0:
+                    weighted.append((values[index], duration))
+                index += 1
+            result.append(function(weighted) if weighted else float("nan"))
 
-                # handle all intervals between t_end and t1
-                if i1 != i0 + 1:
-                    result.append((idx_list[i0 + 1], v0))
+        return pd.Series(result, index=idx[:-1], name=1)
 
-                # if last_point, break
-                if i1 == Np1:
-                    break
-
-                # set up new interval
-                t_start, t_end = idx_times[i1 : i1 + 2]
-                i0, t0 = i1, t_start
-                agg = init(t0, v0)
-
-            agg = update(agg, t0, t1, v0)
-
-            i0, t0, v0 = i1, t1, v1
-
-        df = pd.DataFrame.from_records(result)
-        return df.set_index(0).iloc[:, 0].reindex(idx[:-1]).ffill()
-
-    def moving_average(  # noqa: C901
+    def moving_average(
         self,
         sampling_period,
         window_size=None,
@@ -753,8 +842,19 @@ class TimeSeries:
         placement="center",
         pandas=False,
     ):
-        """Averaging over regular intervals"""
-        start, end, mask = self._check_boundaries(start, end)
+        """Averaging over regular intervals.
+
+        The result is a list of (time, mean) pairs, at the same times as
+        `sample`. Each is the mean over a window that is in the middle of
+        the window ("center"), at the start ("left") or at the end
+        ("right"), depending on `placement`.
+
+        """
+        if placement not in ("center", "left", "right"):
+            msg = f'unknown placement "{placement}"'
+            raise ValueError(msg)
+
+        start, end = self._check_span(start, end)
 
         # default to sampling_period if not given
         if window_size is None:
@@ -764,30 +864,21 @@ class TimeSeries:
             start, end, sampling_period
         )
 
-        # convert to datetime if the times are datetimes
-        full_window = window_size * 1.0
-        half_window = full_window / 2
-        if isinstance(start, datetime.date) and not isinstance(
-            full_window, datetime.timedelta
-        ):
-            half_window = datetime.timedelta(seconds=half_window)
-            full_window = datetime.timedelta(seconds=full_window)
+        window = _as_duration(window_size, start)
+        if placement == "center":
+            before = window / 2
+            if isinstance(window, numbers.Integral) and isinstance(
+                start, numbers.Integral
+            ):
+                # stay exact when the times are too large for a float
+                before = Fraction(int(window), 2)
+        else:
+            before = 0 * window if placement == "left" else window
 
         result = []
-        current_time = start
-        while current_time <= end:
-            if placement == "center":
-                window_start = current_time - half_window
-                window_end = current_time + half_window
-            elif placement == "left":
-                window_start = current_time
-                window_end = current_time + full_window
-            elif placement == "right":
-                window_start = current_time - full_window
-                window_end = current_time
-            else:
-                msg = f'unknown placement "{placement}"'
-                raise ValueError(msg)
+        for current_time in self._regular_times(start, end, sampling_period):
+            window_start = current_time - before
+            window_end = window_start + window
 
             # calculate mean over window and add (t, v) tuple to list
             try:
@@ -797,9 +888,9 @@ class TimeSeries:
                     mean = None
                 else:
                     raise
+            if isinstance(mean, Fraction) and isinstance(before, Fraction):
+                mean = float(mean)
             result.append((current_time, mean))
-
-            current_time += sampling_period
 
         # convert to pandas Series if pandas=True
         if pandas:
@@ -838,6 +929,39 @@ class TimeSeries:
         smaller=None,
         transform="distribution",
     ):
+        """Divide the time between `start` and `end` in bins, and calculate
+        something for each.
+
+        Args:
+
+            unit (str): "years", "months", "weeks", "days", "hours",
+                "minutes" or "seconds".
+
+            n_units (int): Number of units in each bin. The first bin
+                starts at `start`, rounded down with
+                `utils.datetime_floor`.
+
+            start (optional): Time before this isn't counted. By
+                default, the first time point will be used.
+
+            end (optional): Time from here on isn't counted, so that the
+                last bin can be a partial one. By default, the last time
+                point will be used.
+
+            mask (:obj:`TimeSeries`, optional): Only count the time when
+                the mask is truthy.
+
+            smaller (optional): Result of an earlier call with smaller
+                bins. Add up those instead of starting from the data.
+
+            transform (str): Name of the method to use for each bin:
+                "distribution" (default), "n_points" or "mean".
+
+        Returns:
+
+            A :obj:`SortedDict` from the start of each bin to its result.
+
+        """
         if mask is not None and mask.is_empty():
             return SortedDict()
 
@@ -846,21 +970,35 @@ class TimeSeries:
 
         # use smaller if available
         if smaller:
+            small_bins = sorted(smaller)
+            bins = list(
+                utils.datetime_range(
+                    utils.datetime_floor(small_bins[0], unit, n_units),
+                    small_bins[-1],
+                    unit,
+                    n_units=n_units,
+                    inclusive_end=True,
+                )
+            )
             return self.rebin(
-                smaller,
-                lambda x: utils.datetime_floor(x, unit, n_units),
+                smaller, lambda x: bins[bisect.bisect_right(bins, x) - 1]
             )
 
         start, end, mask = self._check_boundaries(start, end, mask=mask)
 
-        start = utils.datetime_floor(start, unit=unit, n_units=n_units)
-
         function = getattr(self, transform)
+        # the mean has no total to normalize by
+        kwargs = {} if transform == "mean" else {"normalized": False}
+
+        first = utils.datetime_floor(start, unit=unit, n_units=n_units)
+        # one more after the last bin that starts before the end
+        bins = list(utils.datetime_range(first, end, unit, n_units=n_units))
+        bins.append(utils.datetime_shift(first, unit, len(bins) * n_units))
+
         result = SortedDict()
-        dt_range = utils.datetime_range(start, end, unit, n_units=n_units)
-        for bin_start, bin_end in utils.pairwise(dt_range):
+        for bin_start, bin_end in utils.pairwise(bins):
             result[bin_start] = function(
-                bin_start, bin_end, mask=mask, normalized=False
+                bin_start, bin_end, mask=mask, **kwargs
             )
 
         return result
@@ -919,15 +1057,19 @@ class TimeSeries:
 
         start, end, mask = self._check_boundaries(start, end, mask=mask)
 
+        if interpolate not in ("previous", "linear"):
+            # raises the error for an unknown method
+            self.get(start, interpolate=interpolate)
+
         counter = histogram.Histogram()
-        for i_start, i_end, _ in mask.iterperiods(value=True):
-            for t0, t1, _ in self.iterperiods(i_start, i_end):
+        for i_start, i_end in self._masked_periods(mask):
+            for t0, t1, value in self.iterperiods(i_start, i_end):
                 duration = utils.duration_to_number(
                     t1 - t0,
                     units="seconds",
                 )
-                midpoint = utils.time_midpoint(t0, t1)
-                value = self.get(midpoint, interpolate=interpolate)
+                if interpolate == "linear":
+                    value = self._average_linear(t0, t1)
                 counter[value] += duration
 
         # divide by total duration if result needs to be normalized
@@ -935,6 +1077,24 @@ class TimeSeries:
             return counter.normalized()
         else:
             return counter
+
+    def _average_linear(self, t0, t1):
+        """Average value from t0 to t1 with linear interpolation. There
+        can't be a measurement in between.
+
+        """
+        right_index = self._d.bisect_right(t0)
+        if right_index in (0, len(self._d)):
+            # outside of the measurements the value is constant
+            return self._get_previous(t0)
+        left_time, left_value = self._d.peekitem(right_index - 1)
+        right_time, right_value = self._d.peekitem(right_index)
+        # only use differences between times, because a time by itself can
+        # be too large for a float
+        middle = ((t0 - left_time) + (t1 - left_time)) / 2
+        return self.linear_interpolate(
+            left_value, right_value, middle / (right_time - left_time)
+        )
 
     def n_points(
         self,
@@ -974,7 +1134,7 @@ class TimeSeries:
         start, end, mask = self._check_boundaries(start, end, mask=mask)
 
         count = 0
-        for i_start, i_end, _ in mask.iterperiods(value=True):
+        for i_start, i_end in self._masked_periods(mask):
             end_count = (
                 self._d.bisect_right(i_end)
                 if include_end
@@ -993,15 +1153,6 @@ class TimeSeries:
             count /= self.n_measurements()
 
         return count
-
-    def _check_time_series(self, other):
-        """Function used to check the type of the argument and raise an
-        informative error message if it's not a TimeSeries.
-
-        """
-        if not isinstance(other, TimeSeries):
-            msg = f"unsupported operand types(s) for +: {type(self)} and {type(other)}"
-            raise TypeError(msg)
 
     @staticmethod
     def iter_merge_transitions(timeseries_list):
@@ -1084,6 +1235,9 @@ class TimeSeries:
         as in ts_list) or the result of the optional `operation` on
         that list of values.
         """
+        # this goes through the list twice, so make sure that's possible
+        ts_list = list(ts_list)
+
         # If operation is not given then the default is the list
         # of defaults of all time series
         # If operation is given, then the default is the result of
@@ -1225,10 +1379,10 @@ class TimeSeries:
             value_transform = lambda s: s
 
         result = cls(default=default)
-        with open(filename) as infile:
+        with open(filename, newline="") as infile:
             reader = csv.reader(infile, delimiter=delimiter)
             if skip_header:
-                next(reader)
+                next(reader, None)
             result.set_many(
                 (
                     time_transform(row[time_column]),
@@ -1262,6 +1416,8 @@ class TimeSeries:
             value_key (str): The key for measurement values in each record (default: "value")
             time_transform (callable, optional): Function to transform time values to desired format
                 Default converts ISO format strings to datetime objects.
+                In the dictionary format, where JSON only allows strings
+                as keys, the default converts numbers back to numbers.
             value_transform (callable, optional): Function to transform measurement values
             default (any): Default value for the time series
 
@@ -1288,12 +1444,14 @@ class TimeSeries:
         import json
 
         # Set default transformations if not specified
+        key_transform = time_transform
         if time_transform is None:
             time_transform = lambda t: (
                 datetime.datetime.fromisoformat(t.replace("Z", "+00:00"))
                 if isinstance(t, str)
                 else t
             )
+            key_transform = lambda t: time_transform(_as_number(t))
         if value_transform is None:
             value_transform = lambda v: v
 
@@ -1322,7 +1480,7 @@ class TimeSeries:
         # Handle dictionary format {"t1": v1, "t2": v2, ...}
         elif isinstance(data, dict):
             result.set_many(
-                (time_transform(time_str), value_transform(value))
+                (key_transform(time_str), value_transform(value))
                 for time_str, value in data.items()
             )
 
@@ -1396,7 +1554,7 @@ class TimeSeries:
         else:
             return json.dumps(data, indent=2)
 
-    def operation(self, other, function, default=None):
+    def operation(self, other, function, default=NotGiven):
         """Calculate "elementwise" operation either between this TimeSeries
         and another one, i.e.
 
@@ -1411,21 +1569,27 @@ class TimeSeries:
         measurement times of the input time series. If it's a
         constant, the measurement times will not change.
 
+        Before the first measurement the same function is used on the
+        defaults, or if that's not possible the default is None. Set
+        `default` to use something else.
+
         """
 
-        # todo: consider the best way to deal with default, and make
-        # consistent with other methods. check to_bool maybe
+        if default is NotGiven:
+            default = _function_of_defaults(
+                function,
+                self.default,
+                other.default if isinstance(other, TimeSeries) else other,
+            )
 
-        result = TimeSeries(default=default)
         if isinstance(other, TimeSeries):
-            for time, value in self:
-                result[time] = function(value, other[time])
+            data = {time: function(value, other[time]) for time, value in self}
             for time, value in other:
-                result[time] = function(self[time], value)
+                if time not in data:
+                    data[time] = function(self[time], value)
         else:
-            for time, value in self:
-                result[time] = function(value, other)
-        return result
+            data = {time: function(value, other) for time, value in self}
+        return TimeSeries(data, default=default)
 
     def to_bool(self, invert=False, default=NotGiven):
         """Return the truth value of each element.
@@ -1472,37 +1636,42 @@ class TimeSeries:
 
         """
 
-        # todo: this seems like it's wrong... make a test to check (and fix if so!)
-        # todo: deal with default
+        function = operator.ge if inclusive else operator.gt
+        return self.operation(value, operations.unknown_if_none(function))
 
-        if inclusive:
+    def _arithmetic(self, function, other):
+        """Do arithmetic with another time series or a constant. The
+        result is None whenever one of the two is None.
 
-            def function(x, y):
-                return x >= y
+        """
+        return self.operation(other, operations.unknown_if_none(function))
 
-        else:
-
-            def function(x, y):
-                return x > y
-
-        return self.operation(value, function)
+    def _reflected(self, function, other):
+        """Like _arithmetic, with the constant on the left."""
+        return self._arithmetic(lambda x, y: function(y, x), other)
 
     def sum(self, other):
-        """sum(x, y) = x(t) + y(t)."""
+        """sum(x, y) = x(t) + y(t).
 
-        # todo: better consistency and documentation about when Nones are ignored
+        Unlike the other arithmetic, this leaves out None: the sum of 3
+        and None is 3, and the sum of None and None is 0.
 
+        """
+        if not isinstance(other, TimeSeries):
+            return self.operation(
+                other, lambda x, y: operations.ignorant_sum([x, y])
+            )
         return TimeSeries.merge(
             [self, other], operation=operations.ignorant_sum
         )
 
     def difference(self, other):
         """difference(x, y) = x(t) - y(t)."""
-        return self.operation(other, lambda x, y: x - y)
+        return self._arithmetic(operator.sub, other)
 
     def multiply(self, other):
         """mul(t) = self(t) * other(t)."""
-        return self.operation(other, lambda x, y: x * y)
+        return self._arithmetic(operator.mul, other)
 
     def logical_and(self, other):
         """logical_and(t) = self(t) and other(t)."""
@@ -1547,12 +1716,10 @@ class TimeSeries:
         works on an iterable of TimeSeries.
 
         """
-        # skip type check if other is the integer 0
-        if other != 0:
-            self._check_time_series(other)
-
         # 0 + self = self
-        return self
+        if isinstance(other, numbers.Number) and other == 0:
+            return self
+        return self.sum(other)
 
     def __sub__(self, other):
         """Allow a - b syntax"""
@@ -1562,27 +1729,88 @@ class TimeSeries:
         """Allow a * b syntax"""
         return self.multiply(other)
 
+    def __rsub__(self, other):
+        """Allow 1 - a syntax"""
+        return self._reflected(operator.sub, other)
+
+    def __rmul__(self, other):
+        """Allow 2 * a syntax"""
+        return self._reflected(operator.mul, other)
+
+    def __truediv__(self, other):
+        """Allow a / b syntax"""
+        return self._arithmetic(operator.truediv, other)
+
+    def __rtruediv__(self, other):
+        """Allow 1 / a syntax"""
+        return self._reflected(operator.truediv, other)
+
+    def __floordiv__(self, other):
+        """Allow a // b syntax"""
+        return self._arithmetic(operator.floordiv, other)
+
+    def __rfloordiv__(self, other):
+        """Allow 1 // a syntax"""
+        return self._reflected(operator.floordiv, other)
+
+    def __mod__(self, other):
+        """Allow a % b syntax"""
+        return self._arithmetic(operator.mod, other)
+
+    def __rmod__(self, other):
+        """Allow 1 % a syntax"""
+        return self._reflected(operator.mod, other)
+
+    def __pow__(self, other):
+        """Allow a ** b syntax"""
+        return self._arithmetic(operator.pow, other)
+
+    def __rpow__(self, other):
+        """Allow 2 ** a syntax"""
+        return self._reflected(operator.pow, other)
+
+    def __neg__(self):
+        """Allow -a syntax"""
+        return self._arithmetic(lambda x, _: -x, 0)
+
+    def __pos__(self):
+        """Allow +a syntax"""
+        return self._arithmetic(lambda x, _: +x, 0)
+
+    def __abs__(self):
+        """Allow abs(a) syntax"""
+        return self._arithmetic(lambda x, _: abs(x), 0)
+
     def __and__(self, other):
         """Allow a & b syntax"""
         return self.logical_and(other)
+
+    def __rand__(self, other):
+        """Allow True & a syntax"""
+        return self.operation(other, lambda x, y: y and x)
 
     def __or__(self, other):
         """Allow a | b syntax"""
         return self.logical_or(other)
 
+    def __ror__(self, other):
+        """Allow False | a syntax"""
+        return self.operation(other, lambda x, y: y or x)
+
     def __xor__(self, other):
         """Allow a ^ b syntax"""
         return self.logical_xor(other)
+
+    __rxor__ = __xor__
 
     def __invert__(self):
         """Allow ~a syntax"""
         return self.to_bool(invert=True)
 
     def __eq__(self, other):
+        if not isinstance(other, TimeSeries):
+            return NotImplemented
         return self.items() == other.items()
-
-    def __ne__(self, other):
-        return not (self == other)
 
     def _check_boundary(self, value, allow_infinite, lower_or_upper):
         if lower_or_upper == "lower":
@@ -1613,7 +1841,18 @@ class TimeSeries:
         else:
             return value
 
-    def _check_boundaries(self, start, end, mask=None, allow_infinite=False):
+    def _check_span(self, start, end, allow_infinite=False):
+        """Fill in the default for start and end, and check the order."""
+        start = self._check_boundary(start, allow_infinite, "lower")
+        end = self._check_boundary(end, allow_infinite, "upper")
+
+        if start >= end:
+            msg = f"start can't be >= end ({start} >= {end})"
+            raise ValueError(msg)
+
+        return start, end
+
+    def _check_boundaries(self, start, end, mask=None):
         if mask is not None and mask.is_empty():
             msg = "mask can not be empty"
             raise ValueError(msg)
@@ -1622,13 +1861,7 @@ class TimeSeries:
         if start is None and end is None and mask is not None:
             return mask.first_key(), mask.last_key(), mask
 
-        # replace with defaults if not given
-        start = self._check_boundary(start, allow_infinite, "lower")
-        end = self._check_boundary(end, allow_infinite, "upper")
-
-        if start >= end:
-            msg = f"start can't be >= end ({start} >= {end})"
-            raise ValueError(msg)
+        start, end = self._check_span(start, end)
 
         start_end_mask = TimeSeries(default=False)
         start_end_mask[start] = True

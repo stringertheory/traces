@@ -6,6 +6,42 @@ but is a little faster for read operations on TimeSeries.
 """
 
 import bisect
+import operator
+
+
+def _as_dict(data):
+    """Turn a mapping or an iterable of pairs into a plain dict."""
+    if getattr(data, "ndim", None) == 2 and hasattr(data, "columns"):
+        msg = (
+            "can't use a DataFrame as data, because it's not clear which "
+            "column has the values; pass one column instead, e.g. df['value']"
+        )
+        raise TypeError(msg)
+    if getattr(data, "ndim", None) == 1 and hasattr(data, "items"):
+        # a pandas Series: looking up its keys one by one would return
+        # another Series for a repeated index label
+        return dict(data.items())
+    return dict(data)
+
+
+def _raise_unordered(key):
+    msg = f"{key!r} can't be ordered, so it can't be used as a key"
+    raise ValueError(msg)
+
+
+def _check_ordered(keys):
+    """Refuse NaN and NaT, the only common keys not equal to themselves."""
+    try:
+        # NaN spreads to the sum, which is the fastest way to find it
+        total = sum(keys)
+        if total == total:
+            return
+    except Exception:  # noqa: S110
+        # not numbers, or too large to add up
+        pass
+
+    if not all(map(operator.eq, keys, keys)):
+        _raise_unordered(next(k for k in keys if k != k))
 
 
 class SortedDict:
@@ -25,16 +61,31 @@ class SortedDict:
 
     def update(self, data):
         if isinstance(data, SortedDict):
-            self._dict.update(data._dict)
+            new = dict(data._dict)
         else:
-            self._dict.update(data)
-        self._keys = sorted(self._dict)
+            new = _as_dict(data)
+            _check_ordered(new)
+
+        # sort before changing anything, so that a key that can't be
+        # compared leaves this object as it was
+        if self._dict:
+            old = self._dict
+            added = [k for k in new if k not in old]
+            if added:
+                # this is fast, because the first part is in order already
+                self._keys = sorted(self._keys + added)
+            old.update(new)
+        else:
+            self._keys = sorted(new)
+            self._dict = new
 
     def __getitem__(self, key):
         return self._dict[key]
 
     def __setitem__(self, key, value):
         if key not in self._dict:
+            if key != key:
+                _raise_unordered(key)
             bisect.insort(self._keys, key)
         self._dict[key] = value
 
@@ -94,13 +145,20 @@ class SortedDict:
         return iter(self._keys[start:stop])
 
     def _range_indices(self, minimum, maximum, inclusive=(True, True)):
-        """Return (lo, hi) slice indices for keys in the given range."""
+        """Return (lo, hi) slice indices for keys in the given range.
+
+        A bound of None means there is no limit on that side.
+        """
         inc_min, inc_max = inclusive
-        if inc_min:
+        if minimum is None:
+            lo = 0
+        elif inc_min:
             lo = bisect.bisect_left(self._keys, minimum)
         else:
             lo = bisect.bisect_right(self._keys, minimum)
-        if inc_max:
+        if maximum is None:
+            hi = len(self._keys)
+        elif inc_max:
             hi = bisect.bisect_right(self._keys, maximum)
         else:
             hi = bisect.bisect_left(self._keys, maximum)
@@ -118,6 +176,8 @@ class SortedDict:
             inclusive: Tuple of (include_min, include_max).
         """
         lo, hi = self._range_indices(minimum, maximum, inclusive)
+        if lo >= hi:
+            return
         for k in self._keys[lo:hi]:
             del self._dict[k]
         del self._keys[lo:hi]

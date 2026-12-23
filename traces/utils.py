@@ -1,6 +1,7 @@
-import contextlib
+import calendar
 import datetime
 import numbers
+from fractions import Fraction
 
 from .infinity import inf
 
@@ -32,11 +33,14 @@ def duration_to_number(duration, units="seconds"):
 def time_midpoint(t0, t1):
     """Return the midpoint between two time values."""
     duration = t1 - t0
-    if isinstance(duration, datetime.timedelta):
-        half = duration.total_seconds() / 2.0
-        return t0 + datetime.timedelta(seconds=half)
-    else:
-        return t0 + duration / 2.0
+    midpoint = t0 + duration / 2
+    if isinstance(duration, numbers.Integral):
+        # a float can't hold the middle of large integers, e.g. epoch
+        # timestamps in nanoseconds: it might even be outside [t0, t1]
+        exact = t0 + Fraction(int(duration), 2)
+        if midpoint != exact:
+            return exact
+    return midpoint
 
 
 def convert_args_to_list(args):
@@ -73,19 +77,48 @@ def convert_args_to_list(args):
     return list_of_pairs
 
 
+def datetime_shift(dt, unit, amount):
+    """Add a number of units to a date or datetime."""
+    if unit in ("months", "years"):
+        months = amount * (12 if unit == "years" else 1)
+        years, month = divmod(dt.month - 1 + months, 12)
+        year, month = dt.year + years, month + 1
+        # e.g. one month after January 31 is the last day of February
+        day = min(dt.day, calendar.monthrange(year, month)[1])
+        return dt.replace(year=year, month=month, day=day)
+    return dt + datetime.timedelta(**{unit: amount})
+
+
 def datetime_range(start_dt, end_dt, unit, n_units=1, inclusive_end=False):
     """A range of datetimes/dates."""
-
-    def done(a, b, inclusive_end):
-        if inclusive_end:
-            return a <= b
-        else:
-            return a < b
+    if n_units <= 0:
+        msg = f"n_units must be > 0, got {n_units}"
+        raise ValueError(msg)
+    if (
+        isinstance(start_dt, datetime.date)
+        and not isinstance(start_dt, datetime.datetime)
+        and unit not in ("years", "months", "weeks", "days")
+    ):
+        msg = f"can't step through dates by {unit}, use datetimes instead"
+        raise ValueError(msg)
 
     current = start_dt
-    while done(current, end_dt, inclusive_end):
+    n_steps = 0
+    while current < end_dt or (inclusive_end and current == end_dt):
         yield current
-        current += datetime.timedelta(**{unit: n_units})
+        # always count from the start, so that a short month doesn't
+        # move all of the later steps
+        n_steps += 1
+        current = datetime_shift(start_dt, unit, n_steps * n_units)
+
+
+def _at(dt, year, month=1, day=1, hour=0, minute=0, second=0):
+    """A datetime in the same time zone as `dt`."""
+    naive = datetime.datetime(year, month, day, hour, minute, second)
+    if hasattr(dt.tzinfo, "localize"):
+        # pytz needs to look up the offset for each datetime
+        return dt.tzinfo.localize(naive)
+    return naive.replace(tzinfo=dt.tzinfo)
 
 
 def floor_datetime(dt, unit, n_units=1):
@@ -94,35 +127,30 @@ def floor_datetime(dt, unit, n_units=1):
     will go to 2016-04-01. Or, if starting with 2016-05-06-11:45:06
     and rounding to nearest fifteen minutes, it will result in
     2016-05-06-11:45:00.
+
+    The result has the same time zone as `dt`.
     """
     if unit == "years":
-        new_year = dt.year - (dt.year - 1) % n_units
-        return datetime.datetime(new_year, 1, 1, 0, 0, 0)
+        return _at(dt, dt.year - (dt.year - 1) % n_units)
     elif unit == "months":
-        new_month = dt.month - (dt.month - 1) % n_units
-        return datetime.datetime(dt.year, new_month, 1, 0, 0, 0)
+        return _at(dt, dt.year, dt.month - (dt.month - 1) % n_units)
     elif unit == "weeks":
-        _, isoweek, _ = dt.isocalendar()
-        new_week = isoweek - (isoweek - 1) % n_units
-        return datetime.datetime.strptime(
-            "%d %02d 1" % (dt.year, new_week), "%Y %W %w"
-        )
+        # the ISO year can differ from the year around January 1
+        iso_year, iso_week, _ = dt.isocalendar()
+        new_week = iso_week - (iso_week - 1) % n_units
+        monday = datetime.date.fromisocalendar(iso_year, new_week, 1)
+        return _at(dt, monday.year, monday.month, monday.day)
     elif unit == "days":
-        new_day = dt.day - dt.day % n_units
-        return datetime.datetime(dt.year, dt.month, new_day, 0, 0, 0)
-    elif unit == "hours":
-        new_hour = dt.hour - dt.hour % n_units
-        return datetime.datetime(dt.year, dt.month, dt.day, new_hour, 0, 0)
+        return _at(dt, dt.year, dt.month, dt.day - (dt.day - 1) % n_units)
+
+    today = (dt.year, dt.month, dt.day)
+    if unit == "hours":
+        return _at(dt, *today, dt.hour - dt.hour % n_units)
     elif unit == "minutes":
-        new_minute = dt.minute - dt.minute % n_units
-        return datetime.datetime(
-            dt.year, dt.month, dt.day, dt.hour, new_minute, 0
-        )
+        return _at(dt, *today, dt.hour, dt.minute - dt.minute % n_units)
     elif unit == "seconds":
         new_second = dt.second - dt.second % n_units
-        return datetime.datetime(
-            dt.year, dt.month, dt.day, dt.hour, dt.minute, new_second
-        )
+        return _at(dt, *today, dt.hour, dt.minute, new_second)
     else:
         msg = f"Unknown unit type {unit}"
         raise ValueError(msg)
@@ -156,24 +184,18 @@ WEEKDAY_LOOKUP = {
 
 
 def weekday_number(value):
-    if isinstance(value, int):
+    if isinstance(value, numbers.Integral):
         if 0 <= value < 7:
-            return value
-        else:
-            msg = "must be value from 0-6"
-            raise ValueError(msg)
+            return int(value)
+        msg = "must be value from 0-6"
+        raise ValueError(msg)
 
-    else:
-        result = WEEKDAY_LOOKUP.get(value)
-        if result:
-            return result
-        else:
-            with contextlib.suppress(TypeError):
-                result = WEEKDAY_LOOKUP.get(value.lower())
-            if result:
-                return result
-            msg = f"must be a valid weekday, got {value}"
-            raise ValueError(msg)
+    name = value.lower() if isinstance(value, str) else value
+    # Monday is 0, so check for the name and not for a truthy number
+    if name in WEEKDAY_LOOKUP:
+        return WEEKDAY_LOOKUP[name]
+    msg = f"must be a valid weekday, got {value}"
+    raise ValueError(msg)
 
 
 def pairwise(iterable):

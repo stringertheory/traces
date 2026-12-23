@@ -27,6 +27,8 @@ class Histogram:
 
     def _use_unsorted(self):
         """Switch to a plain dict when keys are unorderable."""
+        if isinstance(self._d, dict):
+            return
         self._d = dict(self._d.items())
 
     def __getitem__(self, key):
@@ -43,6 +45,10 @@ class Histogram:
         return result
 
     def __setitem__(self, key, value):
+        if key != key:
+            # NaN has no place in a sorted list
+            self._use_unsorted()
+
         try:
             self._d[key] = value
         except TypeError as error:
@@ -155,30 +161,51 @@ class Histogram:
                 {k: v for k, v in self.items() if k is not value}
             )
 
+    def _observed(self, include_zero=False):
+        """List of (value, count) pairs in order of value, without None
+        and without values that have a count of zero.
+
+        If NaN is one of the values, return only that, because there is
+        no order for it.
+        """
+        clean = self._discard_value(None)
+        items = [(k, n) for k, n in clean.items() if n > 0 or include_zero]
+        for key, count in items:
+            if key != key:
+                return [(key, count)]
+        if isinstance(clean._d, dict):
+            try:
+                items.sort(key=lambda item: item[0])
+            except TypeError as error:
+                msg = f"can't put the values in order: {error}"
+                raise UnorderableElements(msg) from error
+        return items
+
     def max(self, include_zero=False):
         """Maximum observed value with non-zero count."""
-        clean, total = self._prepare_for_stats()
-        for key, value in reversed(clean.items()):
-            if value > 0 or include_zero:
-                return key
+        items = self._observed(include_zero)
+        return items[-1][0] if items else None
 
     def min(self, include_zero=False):
         """Minimum observed value with non-zero count."""
-        clean, total = self._prepare_for_stats()
-        for key, value in clean.items():
-            if value > 0 or include_zero:
-                return key
+        items = self._observed(include_zero)
+        return items[0][0] if items else None
 
-    def _quantile_function(self, alpha=0.5, smallest_count=None):  # noqa: C901
+    def _quantile_function(self, alpha=0.5, smallest_count=None):
         """Return a function that returns the quantile values for this
         histogram.
 
         """
-        clean, total = self._prepare_for_stats()
-        if not total:
-            return lambda q: None
+        if not 0 <= alpha <= 0.5:
+            msg = f"invalid alpha {alpha}, need `0 <= alpha <= 0.5`"
+            raise ValueError(msg)
 
-        smallest_observed_count = min(clean.values())
+        observed = self._observed()
+        if not observed:
+            return lambda q: None
+        total = sum(count for _, count in observed)
+
+        smallest_observed_count = min(count for _, count in observed)
         if smallest_count is None:
             smallest_count = smallest_observed_count
         else:
@@ -186,27 +213,16 @@ class Histogram:
 
         beta = alpha * smallest_count
 
-        debug_plot = []
-        cumulative_sum = 0.0
+        cumulative_sum = 0
         inverse = SortedDict()
-        for value, count in clean.items():
-            debug_plot.append((cumulative_sum / total, value))
+        for value, count in observed:
             inverse[(cumulative_sum + beta) / total] = value
             cumulative_sum += count
             inverse[(cumulative_sum - beta) / total] = value
-            debug_plot.append((cumulative_sum / total, value))
 
-        # get maximum and minumum q values
+        # get maximum and minimum q values
         q_min = inverse.keys()[0]
         q_max = inverse.keys()[-1]
-
-        # this stuff if helpful for debugging -- keep it in here
-        # for i, j in debug_plot:
-        #     print i, j
-        # print ''
-        # for i, j in inverse.items():
-        #     print i, j
-        # print ''
 
         def function(q):
             if q < 0.0 or q > 1.0:
@@ -217,7 +233,10 @@ class Histogram:
             elif q > q_max:
                 q = q_max
 
-            # if beta is
+            # there is nothing below the minimum to average with
+            if q == q_min:
+                return inverse[q]
+
             if beta > 0:
                 if q in inverse:
                     result = inverse[q]
