@@ -33,9 +33,21 @@ SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 """
 
+import datetime
+import numbers
+
 
 def _is_nan(value):
     return bool(value != value)
+
+
+def _is_refused(value):
+    """Whether arithmetic with infinity has no result: for NaN, and for
+    anything that isn't a number, time or duration.
+
+    """
+    supported = numbers.Number, Infinity, datetime.date, datetime.timedelta
+    return not isinstance(value, supported) or _is_nan(value)
 
 
 def _from_float(value):
@@ -92,19 +104,19 @@ class Infinity:
         return float(str(self))
 
     def __add__(self, other):
-        if _is_nan(other) or other == -self:
+        if _is_refused(other) or other == -self:
             return NotImplemented
         return self
 
     __radd__ = __add__
 
     def __sub__(self, other):
-        if _is_nan(other) or other == self:
+        if _is_refused(other) or other == self:
             return NotImplemented
         return self
 
     def __rsub__(self, other):
-        if _is_nan(other) or other == self:
+        if _is_refused(other) or other == self:
             return NotImplemented
         return -self
 
@@ -118,7 +130,7 @@ class Infinity:
         return self
 
     def __truediv__(self, other):
-        if _is_nan(other) or is_infinite(other):
+        if _is_refused(other) or is_infinite(other):
             return NotImplemented
         if other == 0:
             msg = "division by zero"
@@ -129,18 +141,18 @@ class Infinity:
     __floordiv__ = __truediv__
 
     def __rtruediv__(self, other):
-        if _is_nan(other) or is_infinite(other):
+        if _is_refused(other) or is_infinite(other):
             return NotImplemented
         return 0
 
     def __rfloordiv__(self, other):
-        if _is_nan(other) or is_infinite(other):
+        if _is_refused(other) or is_infinite(other):
             return NotImplemented
         # a quotient just below zero rounds down to -1
         return 0 if other == 0 or self.positive == (other > 0) else -1
 
     def __rmod__(self, other):
-        if _is_nan(other) or is_infinite(other):
+        if _is_refused(other) or is_infinite(other):
             return NotImplemented
         # consistent with the division above
         return self if self.__rfloordiv__(other) else other
@@ -152,16 +164,20 @@ class Infinity:
         return str(self)
 
     def __mul__(self, other):
-        if _is_nan(other) or other == 0:
+        if _is_refused(other) or other == 0:
             return NotImplemented
         return Infinity(self.positive == (other > 0))
 
     __rmul__ = __mul__
 
     def __pow__(self, other):
+        if _is_refused(other):
+            return NotImplemented
         return _from_float(float(self) ** float(other))
 
     def __rpow__(self, other):
+        if _is_refused(other):
+            return NotImplemented
         return _from_float(float(other) ** float(self))
 
     def __hash__(self):

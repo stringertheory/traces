@@ -20,7 +20,11 @@ def fine(duration):
 
     """
     if hasattr(duration, "as_unit"):
-        return duration.as_unit("ns")
+        try:
+            return duration.as_unit("ns")
+        except ValueError:
+            # nanoseconds only go up to 292 years
+            return duration.as_unit("us")
     return duration
 
 
@@ -34,11 +38,21 @@ def check_ordered(*times):
 
 def is_same(value, other):
     """Compare two values, where arrays are the same if every element is."""
+    shape = getattr(value, "shape", None)
+    other_shape = getattr(other, "shape", None)
+    if (shape or other_shape) and shape != other_shape:
+        return False
+
     result = value == other
+    if shape:
+        # twice, because a data frame gives the result for each column
+        result = result.all()
+        return bool(getattr(result, "all", lambda: result)())
     try:
         return bool(result)
-    except ValueError:
-        return bool(getattr(result, "all", lambda: False)())
+    except TypeError:
+        # comparing with pandas.NA is neither true nor false
+        return value is other
 
 
 def duration_to_number(duration, units="seconds"):

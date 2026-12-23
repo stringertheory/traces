@@ -7,6 +7,8 @@ imported from traces. The rules are written out in ``docs/semantics.rst``.
 """
 
 import datetime
+import itertools
+import math
 from fractions import Fraction
 
 
@@ -101,10 +103,7 @@ class Model:
     def periods(self, start, end):
         """List of (t0, t1, value) between start and end."""
         cuts = [start, *(t for t in self.times() if start < t < end), end]
-        return [
-            (t0, t1, self.at(t0))
-            for t0, t1 in zip(cuts, cuts[1:], strict=False)
-        ]
+        return [(t0, t1, self.at(t0)) for t0, t1 in itertools.pairwise(cuts)]
 
     def masked_stretches(self, start, end):
         """The longest stretches of [start, end) with a truthy value."""
@@ -186,9 +185,16 @@ class Model:
         result = []
         for s0, s1 in stretches:
             k = 0
-            while s0 + k * period <= s1:
-                result.append(s0 + k * period)
+            time = s0
+            while time <= s1:
+                result.append(time)
                 k += 1
+                time = s0 + k * period
+                # a float that misses the end only by rounding is the end
+                if isinstance(time, float) and (
+                    0 < abs(time - s1) < 1e-9 * period
+                ):
+                    time = s1
         return result
 
 
@@ -252,12 +258,15 @@ def quantile(weighted, q, alpha, smallest_count=None):
 
     if target <= flat[0][0]:
         return flat[0][2]
-    for (_, b0, v0), (a1, _, v1) in zip(flat, flat[1:], strict=False):
+    for (_, b0, v0), (a1, _, v1) in itertools.pairwise(flat):
         if target < b0:
             return v0
         if target == b0 == a1:
             return (number(v0) + number(v1)) / 2
         if target < a1:
+            infinite = [v for v in (v0, v1) if v in (math.inf, -math.inf)]
+            if infinite:
+                return infinite[0]
             share = (target - b0) / (a1 - b0)
             return number(v0) + share * (number(v1) - number(v0))
     return flat[-1][2]
@@ -266,15 +275,53 @@ def quantile(weighted, q, alpha, smallest_count=None):
 # -- several step functions -------------------------------------------------
 
 
+def unless_none(function):
+    """Arithmetic with something that isn't known isn't known."""
+
+    def result(*values):
+        if any(value is None for value in values):
+            return None
+        return function(*values)
+
+    return result
+
+
+def constant(value):
+    """A constant is a series that has only a default."""
+    return Model(default=value)
+
+
 def combine(function, *models):
     """Apply `function` to the values at every time that anything changes,
-    and to the defaults.
+    and to the defaults, which are the values before the first one.
+
+    An error is an error, also for the defaults. But if one of the defaults
+    isn't known, the default of the result isn't known either.
     """
-    times = sorted({t for model in models for t in model.times()})
-    return Model(
-        [(t, function(*[m.at(t) for m in models])) for t in times],
-        default=function(*[m.default for m in models]),
-    )
+    result = Model()
+    try:
+        result.default = function(*[m.default for m in models])
+    except Exception:
+        if not any(m.default is None for m in models):
+            raise
+    for t in {t for model in models for t in model.times()}:
+        result.set(t, function(*[m.at(t) for m in models]))
+    return result
+
+
+def equals(a, b, start=None, end=None):
+    """Whether two models have the same value at all times in [start, end),
+    where None is no limit.
+    """
+    times = [
+        t
+        for t in [start, *a.times(), *b.times()]
+        if t is not None
+        and (start is None or t >= start)
+        and (end is None or t < end)
+    ]
+    same_start = start is not None or a.default == b.default
+    return same_start and all(a.at(t) == b.at(t) for t in times)
 
 
 # -- calendar ---------------------------------------------------------------

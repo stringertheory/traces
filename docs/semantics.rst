@@ -80,6 +80,9 @@ Distribution, mean and sampling
 * ``distribution`` gives the time spent at each value (seconds for
   datetimes), or the fraction of the time if ``normalized``.
   With ``interpolate="linear"`` each period counts at its average value.
+* With ``interpolate="linear"`` the value is on the straight line between
+  the measurements before and after. At the time of a measurement it is that
+  measurement, and after the last one it stays the same.
 * ``mean`` is the time-weighted average of ``distribution``. Time at
   ``None`` is left out of both the sum and the total; if there is nothing
   else, the mean is ``None``.
@@ -130,7 +133,9 @@ Histogram
   ``alpha > 0``, a value whose count covers cumulative count ``a`` to ``b``
   is returned from ``a + alpha * s`` to ``b - alpha * s`` with straight
   lines between neighbours, where ``s`` is ``smallest_count`` (never more
-  than the smallest observed count, which is also the default).
+  than the smallest observed count, which is also the default). Between
+  an infinite value and another one it is the infinite value (the lower
+  one if both are).
 
 Merging and operators
 ---------------------

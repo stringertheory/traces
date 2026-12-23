@@ -34,6 +34,8 @@ These give a different result than 0.7.0 without being a plain bug fix:
 - `from_json` turns object keys that are numbers into numbers. A key like
   `"20200101"` used to become a date.
 - `del ts[a:]` removes the last measurement too.
+- Linear interpolation at the time of a measurement returns the measured value
+  itself, so 53 and not 53.0, and also if the next value is `NaN`.
 - `sample` and `moving_average` calculate each time from the start, so that
   rounding errors don't add up, and include `end` if it's only missed by
   rounding.
@@ -60,6 +62,11 @@ These give a different result than 0.7.0 without being a plain bug fix:
 - `set_many(compact=True)` on a series with data dropped changes.
 - `merge` of a generator was empty.
 - `Histogram.quantile(0, alpha=0)` wasn't the minimum.
+- `Histogram.variance` was wrong for large integers, and quantiles with `alpha=0`
+  didn't work for datetimes.
+- `from_json` merged measurements less than a microsecond apart, and `to_json`
+  didn't work with numpy integers.
+- The labels of a plot over less than a few days were all the same date.
 - And others, with a test for each in `tests/test_confirmed_bugs.py` and
   `tests/test_found_bugs.py`.
 

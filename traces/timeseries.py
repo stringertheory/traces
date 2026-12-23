@@ -63,6 +63,22 @@ def _as_number(text):
     return text
 
 
+def _parse_time(text):
+    """Convert ISO format to a datetime, or to a pandas Timestamp if it has
+    nanoseconds and pandas is installed.
+
+    """
+    text = text.replace("Z", "+00:00")
+    if re.search(r"\.\d{6}\d*[1-9]", text):
+        try:
+            import pandas as pd
+        except ImportError:
+            pass
+        else:
+            return pd.Timestamp(text)
+    return datetime.datetime.fromisoformat(text)
+
+
 def _function_of_defaults(function, defaults, *args):
     """The default for the result of an operation. If the function doesn't
     work because a default isn't known, then neither is the result.
@@ -336,11 +352,7 @@ class TimeSeries:
         value = self.default
         if not self._d:
             for t, new_value in new.items():
-                same = new_value == value
-                # the comparison is only a list or array for unusual values
-                if same is True or (
-                    same is not False and utils.is_same(new_value, value)
-                ):
+                if new_value is value or utils.is_same(new_value, value):
                     del new._dict[t]
                 value = new_value
             new._keys = list(filter(new._dict.__contains__, new._keys))
@@ -1591,9 +1603,7 @@ class TimeSeries:
         key_transform = time_transform
         if time_transform is None:
             time_transform = lambda t: (
-                datetime.datetime.fromisoformat(t.replace("Z", "+00:00"))
-                if isinstance(t, str)
-                else t
+                _parse_time(t) if isinstance(t, str) else t
             )
             key_transform = lambda t: time_transform(_as_number(t))
         if value_transform is None:
@@ -1682,12 +1692,16 @@ class TimeSeries:
         if dict_format:
             # Dictionary format: {"t1": v1, "t2": v2, ...}
             data = {
-                time_transform(t): value_transform(v) for t, v in self.items()
+                utils.plain(time_transform(t)): utils.plain(value_transform(v))
+                for t, v in self.items()
             }
         else:
             # List format: [{"time": t1, "value": v1}, ...]
             data = [
-                {"time": time_transform(t), "value": value_transform(v)}
+                {
+                    "time": utils.plain(time_transform(t)),
+                    "value": utils.plain(value_transform(v)),
+                }
                 for t, v in self.items()
             ]
 

@@ -60,7 +60,7 @@ def plot(
 ):
     try:
         import matplotlib.pyplot as plt
-        from matplotlib import font_manager
+        from matplotlib import dates, font_manager
     except ImportError as error:
         msg = "need to install matplotlib for `plot` function"
         raise ImportError(msg) from error
@@ -112,7 +112,20 @@ def plot(
             color=color,
         )
         axes.set_aspect(aspect_ratio / axes.get_data_ratio())
-        axes.xaxis.set_major_locator(plt.MaxNLocator(int(figure_width / 2)))
+        n_ticks = max(1, int(figure_width / 2))
+        locator = axes.xaxis.get_major_locator()
+        if isinstance(locator, dates.AutoDateLocator):
+            # keep a locator for dates, so that there can be a label for
+            # each minute, day or year
+            locator = dates.AutoDateLocator(
+                tz=locator.tz, minticks=min(3, n_ticks), maxticks=n_ticks
+            )
+            axes.xaxis.set_major_locator(locator)
+            axes.xaxis.set_major_formatter(
+                dates.AutoDateFormatter(locator, tz=locator.tz)
+            )
+        else:
+            axes.xaxis.set_major_locator(plt.MaxNLocator(n_ticks))
         if font:
             plt.xticks(fontname=font)
             plt.yticks(fontname=font)

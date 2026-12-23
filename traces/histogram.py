@@ -2,9 +2,10 @@ import bisect
 import itertools
 import math
 import numbers
+from fractions import Fraction
 
 from .sorted_dict import SortedDict
-from .utils import plain
+from .utils import fine, plain
 
 
 class UnorderableElements(TypeError):
@@ -15,11 +16,45 @@ class UnhashableType(TypeError):
     pass
 
 
+def _is_nan(key):
+    try:
+        return bool(key != key)
+    except (TypeError, ValueError):
+        # pandas.NA and arrays don't have a simple answer
+        return False
+
+
 def _one_nan(key):
     """NaN isn't equal to itself, so use one object for all of them."""
-    if key != key and isinstance(key, numbers.Real):
+    if isinstance(key, numbers.Real) and _is_nan(key):
         return math.nan
     return key
+
+
+def _is_finite(*values):
+    return all(isinstance(v, int) or math.isfinite(v) for v in values)
+
+
+def _middle(v0, v1):
+    if not isinstance(v0, numbers.Number):
+        # can't add up datetimes, only durations
+        return v0 + fine(v1 - v0) / 2
+    middle = (v0 + v1) / 2
+    if isinstance(middle, float) and math.isinf(middle):
+        # the sum can be too large if the middle isn't
+        return v0 / 2 + v1 / 2
+    return middle
+
+
+def _between(v0, v1, share):
+    if isinstance(v0, float | int) and isinstance(v1, float | int):
+        if not _is_finite(v0):
+            return v0
+        if not _is_finite(v1):
+            return v1
+        if math.isinf(float(v1 - v0)):
+            return v0 * (1 - share) + v1 * share
+    return (v1 - v0) * share + v0
 
 
 class Histogram:
@@ -61,26 +96,22 @@ class Histogram:
         return result
 
     def __setitem__(self, key, value):
-        if key != key:
+        if _is_nan(key):
             # NaN has no place in a sorted list
             key = _one_nan(key)
             self._use_unsorted()
 
         try:
             self._d[key] = value
-        except TypeError as error:
-            if "unorderable" in str(
-                error
-            ) or "not supported between instances of" in str(error):
-                self._use_unsorted()
-                self._d[key] = value
-                return
-
-            if "unhashable" in str(error):
+        except TypeError:
+            try:
+                hash(key)
+            except TypeError as error:
                 msg = f"Can't make histogram of unhashable type ({type(key)})"
                 raise UnhashableType(msg) from error
-
-            raise
+            # hashable, so there is no order between this and the others
+            self._use_unsorted()
+            self._d[key] = value
 
     def __contains__(self, key):
         return _one_nan(key) in self._d
@@ -143,7 +174,16 @@ class Histogram:
             return None
 
         weighted_sum = sum(value * count for value, count in clean)
-        return weighted_sum / total
+        mean = weighted_sum / total
+        if (
+            isinstance(mean, float)
+            and not math.isfinite(mean)
+            and _is_finite(*(value for value, _ in clean))
+        ):
+            # the sum is too large for a float, but the mean never is
+            exact = sum(Fraction(v) * Fraction(count) for v, count in clean)
+            return float(exact / Fraction(total))
+        return mean
 
     def variance(self):
         """Variance of the distribution."""
@@ -151,7 +191,12 @@ class Histogram:
         if not total:
             return None
 
+        # Use the difference with one of the values near the mean, because
+        # the mean of large integers is rounded.
         mean = self.mean()
+        center = min((value for value, _ in clean), key=lambda v: abs(v - mean))
+        clean = [(value - center, count) for value, count in clean]
+        mean = sum(value * count for value, count in clean) / total
         weighted_central_moment = sum(
             count * (value - mean) ** 2 for value, count in clean
         )
@@ -186,7 +231,7 @@ class Histogram:
             if key is not None and (count > 0 or include_zero)
         ]
         for key, count in items:
-            if key != key:
+            if _is_nan(key):
                 return [(key, count)]
         if isinstance(self._d, dict):
             try:
@@ -255,15 +300,15 @@ class Histogram:
             if beta == 0:
                 # exactly between two values
                 if index > 0 and q - first[index] <= tolerance:
-                    return 0.5 * (values[index - 1] + values[index])
+                    return _middle(values[index - 1], values[index])
                 if last[index] - q <= tolerance and index + 1 < len(values):
-                    return 0.5 * (values[index] + values[index + 1])
+                    return _middle(values[index], values[index + 1])
             if q <= last[index]:
                 return values[index]
 
             q0, q1 = last[index], first[index + 1]
-            v0, v1 = values[index], values[index + 1]
-            return (v1 - v0) * (q - q0) / (q1 - q0) + v0
+            share = (q - q0) / (q1 - q0)
+            return _between(values[index], values[index + 1], share)
 
         return function
 
