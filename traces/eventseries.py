@@ -220,7 +220,7 @@ class EventSeries(list):
             timedelta(minutes=15)
         """
         for t0, t1 in utils.pairwise(self):
-            yield t1 - t0
+            yield utils.real_time(t1) - utils.real_time(t0)
 
     @staticmethod
     def count_active(es_open, es_closed):

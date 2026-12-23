@@ -10,9 +10,25 @@ model of these rules (``tests/reference_model.py``).
 The step function
 -----------------
 
-A ``TimeSeries`` is a function of time: the value at ``t`` is the value of
-the latest measurement at or before ``t``, or ``default`` if there is none.
+A ``TimeSeries`` is a function of time that has a value at *all* times: the
+value at ``t`` is the value of the latest measurement at or before ``t``.
+Before the first measurement it is ``default``. Think of ``default`` as the
+value at the beginning of time, as if it was measured at minus infinity. It
+is not counted as a measurement, for example by ``n_points``, ``len`` or
+``is_empty``.
+
 Two measurements never share a time; the last one written wins.
+
+Everything else follows from that:
+
+* Methods do the same thing at every time, so also to the default.
+* Operators are shorthand for methods: ``a - b`` is ``a.difference(b)``.
+* A constant is shorthand for a series that only has a default: ``ts + 1``
+  has the same value at all times as ``ts + TimeSeries(default=1)``.
+* What raises an error in Python for the values at some time, raises the same
+  error in traces. The exception is ``None``, which means "not known":
+  arithmetic with something that isn't known gives something that isn't
+  known.
 
 * **Times** can be anything totally ordered. Calculations that need
   durations also need subtraction: int, float, ``Fraction``, ``datetime``
@@ -21,11 +37,15 @@ Two measurements never share a time; the last one written wins.
   looking up a value. ``date`` works too, as long as everything added to it
   is a whole number of days (otherwise ``ValueError``).
 * **Values** can be anything. ``None`` means "not known".
-* Arithmetic on datetimes is that of their type. Two datetimes that share
-  a ``ZoneInfo`` are subtracted by wall clock, so a day on which the clocks
-  change still counts 24 hours. pandas Timestamps and datetimes with a
-  ``pytz`` time zone count real time. ``sample_interval`` converts to
-  pandas, so it always counts real time.
+* **Durations** are real elapsed time, for every kind of time zone. A day
+  on which the clocks change counts 23 or 25 hours, and sampling every 24
+  hours moves to a different clock time. To follow the calendar, use
+  ``bin`` or ``utils.datetime_range``.
+* Python treats two datetimes with the same ``ZoneInfo`` and the same clock
+  time as equal, also if one is in the hour that is repeated when the clocks
+  go back. So measurements at the same clock time in both of those hours
+  overwrite each other, and looking up a value by ``ts[t]`` goes by the
+  clock. Use UTC for the times if that hour matters.
 * The result never depends on the size of the times. Integer nanosecond
   timestamps give the same answer as the same series shifted to zero.
 
@@ -81,7 +101,10 @@ Distribution, mean and sampling
   length starting at ``datetime_floor(start, unit, n_units)``. Time outside
   ``[start, end)`` is not counted. The last bin is kept even if ``end``
   cuts it short. Days, weeks, months and years start at midnight in the
-  time zone. Bins with ``smaller=`` are the same bins, added up from a
+  time zone, or at the first time after it if the clocks skipped midnight.
+  Clock times that were skipped have no bin. With a ``ZoneInfo``, the hour
+  that is repeated is counted in the bin that has the last clock time
+  before the clocks go back. Bins with ``smaller=`` are the same bins, added up from a
   finer binning; that's not possible for means.
 * ``datetime_floor`` returns the latest unit boundary that is not after
   its argument and keeps its time zone. A ``n_units`` below 1 raises
@@ -113,22 +136,31 @@ Merging and operators
 ---------------------
 
 * ``merge(list, operation)`` has at each time the list of the values of
-  the inputs, or ``operation`` of that list. That includes the default,
-  which is ``None`` if the operation can't be applied to the defaults.
+  the inputs, or ``operation`` of that list. That includes the default.
 * An operator applies the same function to the defaults as to the
   values: ``(a - b)[t]`` is ``a[t] - b[t]`` at *every* ``t``, also before
   the first measurement. This holds for ``+ - * / // % **``, ``& | ^``,
   ``threshold`` and ``operation``, and for a constant on either side.
-  ``operation(..., default=x)`` sets the default to ``x`` instead. If the
-  function can't be applied to the defaults, the default is ``None``.
-* Arithmetic and ``threshold`` give ``None`` where an operand is ``None``.
-  The exception is ``+``, which leaves ``None`` out: ``None + 3`` is ``3``
-  and ``None + None`` is ``0``.
+  ``operation(..., default=x)`` sets the default to ``x`` instead.
+* If the function raises an error for the defaults: the default is ``None``
+  if one of the series has a default of ``None``, because then the result
+  isn't known. Otherwise the error is raised.
+* Arithmetic, ``^`` and ``threshold`` give ``None`` where an operand is
+  ``None``. The functions given to ``merge`` and ``operation`` are called
+  with every value, also ``None``. For a sum that leaves ``None`` out, use
+  ``merge(list, operation=traces.operations.ignorant_sum)``.
 * ``a & b`` and ``a | b`` return one of the operands, like ``and`` and
-  ``or``. ``a ^ b`` is ``bool(a) ^ bool(b)``. ``~a`` is ``not a``, except
-  that a default of ``None`` stays ``None``.
-* ``a == b`` compares the measurements and not the defaults;
-  ``bool(a)`` is whether there are any measurements.
+  ``or``. ``a ^ b`` is ``bool(a) ^ bool(b)``. ``~a`` is ``not a`` and
+  ``to_bool`` is ``bool(a)``, except that ``None`` stays ``None``. So a time
+  at which a mask is ``None`` counts neither with ``mask=a`` nor with
+  ``mask=~a``.
+* ``a == b`` is true if they have the same measurements and the same
+  default. ``a.equals(b, start, end)`` is true if they have the same *value*
+  at every time in ``[start, end)``, whichever measurements that comes from.
+  Leaving out ``start`` compares from the beginning of time, so with the
+  defaults, and leaving out ``end`` until the end of time.
+* ``bool(a)`` is false only if there are no measurements and the default is
+  ``None``. ``a.is_empty()`` is whether there are no measurements.
 
 Compact
 -------
@@ -149,5 +181,5 @@ Infinity
 --------
 
 ``traces.inf`` behaves like ``float("inf")`` in arithmetic with numbers,
-but it also compares with datetimes, and ``inf // x`` is infinite. Where a float would give ``nan``,
-or raise, it raises ``TypeError`` or ``ZeroDivisionError``.
+but it also compares with datetimes, and ``inf // x`` is infinite. Where a
+float would give ``nan``, or raise, it raises ``TypeError`` or ``ZeroDivisionError``.

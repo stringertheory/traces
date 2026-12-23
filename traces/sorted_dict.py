@@ -75,8 +75,11 @@ class SortedDict:
                 added = list(new)
             else:
                 added = [k for k in new if k not in old]
-            if added:
-                # this is fast, because the first part is in order already
+            added.sort()
+            if added and self._keys[-1] < added[0]:
+                self._keys.extend(added)
+            elif added:
+                # this is fast, because both parts are in order already
                 self._keys = sorted(self._keys + added)
             old.update(new)
         else:

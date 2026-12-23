@@ -74,6 +74,9 @@ def duration_to_number(duration, units="seconds"):
 def time_midpoint(t0, t1):
     """Return the midpoint between two time values."""
     duration = t1 - t0
+    if real_time(t0) is not t0:
+        middle = time_midpoint(real_time(t0), real_time(t1))
+        return to_zone(middle, t0.tzinfo)
     midpoint = t0 + fine(duration) / 2
     if isinstance(duration, numbers.Integral):
         # a float can't hold the middle of large integers, e.g. epoch
@@ -118,6 +121,26 @@ def convert_args_to_list(args):
     return list_of_pairs
 
 
+def real_time(time):
+    """Convert a datetime for which Python does arithmetic by what the clock
+    says to UTC, so that durations are right if the clocks change.
+
+    """
+    tz = getattr(time, "tzinfo", None)
+    if tz is None or type(tz) is datetime.timezone or _knows_offset(time):
+        return time
+    return time.astimezone(datetime.timezone.utc)
+
+
+def to_zone(time, zone):
+    """Convert the result of a calculation with `real_time` back."""
+    if zone is None or getattr(time, "tzinfo", None) is zone:
+        return time
+    if time.tzinfo is datetime.timezone.utc:
+        return time.astimezone(zone)
+    return time
+
+
 def _knows_offset(dt):
     """Whether arithmetic on this datetime is in real time. That's the case
     for pandas and pytz, but not for a datetime with a ZoneInfo.
@@ -147,7 +170,34 @@ def _in_same_zone(naive, dt, is_dst=None):
         )
     if hasattr(dt.tzinfo, "localize"):
         return dt.tzinfo.normalize(dt.tzinfo.localize(naive, is_dst=is_dst))
-    return naive.replace(tzinfo=dt.tzinfo, fold=dt.fold)
+    # the same fold only makes sense for a time near to `dt`
+    is_near = abs(naive - dt.replace(tzinfo=None)) < datetime.timedelta(days=1)
+    local = naive.replace(tzinfo=dt.tzinfo, fold=dt.fold if is_near else 0)
+    return _skip_gap(local)
+
+
+def _skip_gap(local):
+    """If the clocks went forward and skipped this time, get the first
+    time after that.
+
+    """
+    before = local.replace(fold=0).utcoffset()
+    after = local.replace(fold=1).utcoffset()
+    if after <= before:
+        return local
+
+    # The clocks changed somewhere in the hour (usually) before this time
+    # if it's interpreted with the old offset.
+    high = local.replace(fold=0).astimezone(datetime.timezone.utc)
+    low = high - (after - before)
+    second = datetime.timedelta(seconds=1)
+    while high - low > second:
+        middle = low + (high - low) // second // 2 * second
+        if middle.astimezone(local.tzinfo).utcoffset() == after:
+            high = middle
+        else:
+            low = middle
+    return high.replace(microsecond=0).astimezone(local.tzinfo)
 
 
 def wall_time(midnight, hours):
@@ -155,7 +205,8 @@ def wall_time(midnight, hours):
     delta = datetime.timedelta(hours=hours)
     if getattr(midnight, "tzinfo", None) is None:
         return midnight + delta
-    naive = midnight.replace(tzinfo=None) + delta
+    # midnight itself can be skipped, and then the day starts later
+    naive = midnight.replace(tzinfo=None, hour=0, minute=0) + delta
     return _in_same_zone(naive, midnight.replace(fold=0), is_dst=True)
 
 
@@ -172,9 +223,9 @@ def datetime_shift(dt, unit, amount):
 
     shifted = dt + datetime.timedelta(**{unit: amount})
     tz = getattr(dt, "tzinfo", None)
-    if tz is None or not _knows_offset(dt):
+    if tz is None:
         return shifted
-    if unit in ("weeks", "days"):
+    if unit in ("weeks", "days") or not _knows_offset(dt):
         # days start at midnight, also after the clocks have changed
         naive = dt.replace(tzinfo=None) + datetime.timedelta(**{unit: amount})
         return _in_same_zone(naive, dt)
@@ -205,6 +256,24 @@ def datetime_range(start_dt, end_dt, unit, n_units=1, inclusive_end=False):
         # move all of the later steps
         n_steps += 1
         current = datetime_shift(start_dt, unit, n_steps * n_units)
+
+
+def bin_edges(first, end, unit, n_units):
+    """The start of each bin until `end`, and the end of the last one."""
+    is_date = not isinstance(first, datetime.datetime)
+    end = real_time(end)
+    edges = [first]
+    n_steps = 0
+    while real_time(edges[-1]) < end:
+        n_steps += 1
+        edge = datetime_shift(first, unit, n_steps * n_units)
+        if not is_date and unit not in ("hours", "minutes", "seconds"):
+            # the first might not be at midnight, if that was skipped
+            edge = floor_datetime(edge, unit)
+        # clock times that were skipped are all at the same time
+        if real_time(edge) > real_time(edges[-1]):
+            edges.append(edge)
+    return edges
 
 
 def _at(dt, year, month=1, day=1, hour=0, minute=0, second=0):

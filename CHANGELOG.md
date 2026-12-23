@@ -9,12 +9,24 @@ tests. The rules are written down in `docs/semantics.rst`.
 
 These give a different result than 0.7.0 without being a plain bug fix:
 
-- An operator applies the same function to the defaults as to the values, so
-  `(a - b).default` is `a.default - b.default` instead of `None`. This includes
-  `*`, `&`, `|`, `^`, `threshold` and `operation` (#113, #279). An explicit
-  `operation(..., default=x)` works as before.
-- `-`, `*` and `threshold` give `None` where a value is `None`, instead of
-  raising a `TypeError`.
+- The default is the value of a series from the beginning of time until the first
+  measurement, although it isn't counted as a measurement. So:
+  - An operator applies the same function to the defaults as to the values, and
+    `(a - b).default` is `a.default - b.default` instead of `None`. This
+    includes `*`, `&`, `|`, `^`, `threshold` and `operation` (#113, #279). An
+    explicit `operation(..., default=x)` works as before.
+  - If that raises an error for two defaults that aren't `None`, such as `a / b`
+    with a default of 0 for both, then so does the operator.
+  - `a == b` compares the defaults too. Use `a.equals(b, start, end)` to compare
+    the values in a part of the time.
+  - `bool(ts)` is true if the default isn't `None` (#278). Use `ts.is_empty()` to
+    check for measurements.
+- `None` means "not known". `+`, `-`, `*`, `^` and `threshold` give `None` where a
+  value is `None`, and `~ts` and `to_bool` keep `None`. Before, `+` counted `None`
+  as 0, which is still possible with
+  `TimeSeries.merge([a, b], operation=traces.operations.ignorant_sum)`.
+- Durations are real elapsed time for datetimes with a `ZoneInfo`: a day on which
+  the clocks change counts 23 or 25 hours.
 - `bin()` keeps the last bin if the data ends in the middle of it.
 - `NaN` and `NaT` raise a `ValueError` when used as a time (#230), and a
   `DataFrame` as data raises a `TypeError` with an explanation (#123).
@@ -30,6 +42,8 @@ These give a different result than 0.7.0 without being a plain bug fix:
 
 ### Added
 
+- `ts.equals(other, start, end)` compares the values of two series, optionally in
+  a part of the time.
 - `+ - * / // % **` with a series or constant on either side, `-ts`, `+ts` and
   `abs(ts)` (#282, #283, #284).
 - `bin()` by months and years, and by several days or weeks.

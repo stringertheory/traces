@@ -28,12 +28,12 @@ def test_issue_279_a_given_default_wins_even_if_it_is_none():
 
 def test_issue_279_impossible_defaults_give_none():
     a = TimeSeries({0: 1}, default=0)
-    assert (1 / a).default is None
     assert (a - TimeSeries({0: 1})).default is None
 
 
-def test_issue_278_truth_is_about_measurements():
-    assert not TimeSeries(default=1)
+def test_issue_278_truth_includes_the_default():
+    assert not TimeSeries()
+    assert TimeSeries(default=1)
     assert TimeSeries(default=1).is_empty()
     assert TimeSeries({0: 0})
 
@@ -72,9 +72,9 @@ def test_issues_170_282_283_unary_operators():
     assert squared.items() == [(0, 1), (1, 4), (2, None)]
 
 
-def test_none_is_unknown_except_in_a_sum():
+def test_none_is_unknown():
     ts = TimeSeries({0: None, 1: 2})
     assert (ts - 1).items() == [(0, None), (1, 1)]
     assert (ts * 3).items() == [(0, None), (1, 6)]
     assert ts.threshold(1).items() == [(0, None), (1, True)]
-    assert (ts + 1).items() == [(0, 1), (1, 3)]
+    assert (ts + 1).items() == [(0, None), (1, 3)]
