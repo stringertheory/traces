@@ -936,22 +936,17 @@ class TimeSeries:
             msg = "sample_interval need pandas to be installed"
             raise ImportError(msg) from error
 
-        if type(next(iter(self._d), None)) is datetime.date:
-            # pandas can't compare those with its own times
+        if idx is not None and type(next(iter(self._d), None)) is datetime.date:
+            # pandas can't compare those with the times in its index
             midnight = datetime.time()
-            return TimeSeries(
+            by_midnight = TimeSeries(
                 (
                     (datetime.datetime.combine(time, midnight), value)
                     for time, value in self.items()
                 ),
                 default=self.default,
-            ).sample_interval(
-                sampling_period,
-                start and pd.Timestamp(start),
-                end and pd.Timestamp(end),
-                idx,
-                operation,
             )
+            return by_midnight.sample_interval(idx=idx, operation=operation)
 
         if idx is None:
             zone = self._time_zone(start)

@@ -195,6 +195,8 @@ def test_sample_interval_of_dates_with_an_index():
     index = pd.date_range("2024-01-01", periods=5, freq="12h")
     assert ts.sample_interval(idx=index).tolist() == [5, 5, 5, 5]
     assert ts.sample_interval(86400).tolist() == [5, 5]
+    with pytest.raises(ValueError):
+        ts.sample_interval(3600)
 
 
 def test_sample_interval_needs_an_index_in_order():
