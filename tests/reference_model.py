@@ -226,9 +226,9 @@ def weighted_variance(weighted):
     mean = weighted_mean(weighted)
     if mean is None:
         return None
-    return weighted_mean([
-        ((number(v) - mean) ** 2, n) for v, n in weighted if v is not None
-    ])
+    return weighted_mean(
+        [((number(v) - mean) ** 2, n) for v, n in weighted if v is not None]
+    )
 
 
 def observed(weighted):

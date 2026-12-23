@@ -118,7 +118,7 @@ def _weighted_min(weighted):
 def _weighted_mean(weighted):
     total = weighted_sum = 0
     for value, duration in weighted:
-        if type(value) is not float and type(value) is not int:
+        if type(value) is not float and type(value) is not int:  # noqa: E721
             value = utils.plain(value)
         weighted_sum += value * duration
         total += duration
@@ -923,7 +923,7 @@ class TimeSeries:
             start = next(iter(series._d), None)
         return getattr(start, "tzinfo", None)
 
-    def sample_interval(
+    def sample_interval(  # noqa: C901
         self,
         sampling_period=None,
         start=None,

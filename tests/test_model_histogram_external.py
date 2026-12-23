@@ -133,7 +133,7 @@ def test_repr(pair):
     """The repr shows every value with its count."""
     histogram, rows = pair
     names = {"Histogram": Histogram.from_dict, "Fraction": Fraction}
-    result = eval(repr(histogram), {**names, "nan": NAN})  # noqa: S307
+    result = eval(repr(histogram), {**names, "nan": NAN})  # noqa: PGH001, S307
     assert as_dict(result.items()) == dict(rows)
 
 
@@ -604,12 +604,14 @@ def test_invalid_q(pair, q, alpha):
 # -- other types of values --------------------------------------------------
 
 DAY = datetime.timedelta(days=1)
-BASES = st.sampled_from([
-    datetime.datetime(2020, 1, 1),
-    datetime.datetime(2020, 1, 1, tzinfo=datetime.timezone.utc),
-    pd.Timestamp(2020, 1, 1),
-    datetime.timedelta(0),
-])
+BASES = st.sampled_from(
+    [
+        datetime.datetime(2020, 1, 1),
+        datetime.datetime(2020, 1, 1, tzinfo=datetime.timezone.utc),
+        pd.Timestamp(2020, 1, 1),
+        datetime.timedelta(0),
+    ]
+)
 DAYS = st.dictionaries(
     st.integers(-10, 10), st.integers(1, 3), min_size=1, max_size=6
 )
@@ -617,9 +619,9 @@ DAYS = st.dictionaries(
 
 def check_moments(base, data, k, alpha):
     q = k / 32
-    histogram = Histogram.from_dict({
-        base + v * DAY: n for v, n in data.items()
-    })
+    histogram = Histogram.from_dict(
+        {base + v * DAY: n for v, n in data.items()}
+    )
     assert histogram.min() == base + min(data) * DAY
     assert histogram.max() == base + max(data) * DAY
     rows = list(data.items())

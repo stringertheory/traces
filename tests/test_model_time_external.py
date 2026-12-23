@@ -197,7 +197,7 @@ def bins_of(axis, start, end, unit, n_units=1):
     edges.append(edge)
     if is_date:
         edges = [edge.date() for edge in edges]
-    return list(zip(edges, edges[1:], strict=False))
+    return list(zip(edges, edges[1:], strict=False))  # noqa: RUF007
 
 
 # -- periods and slices -----------------------------------------------------
@@ -812,7 +812,7 @@ def test_bin_from_smaller_bins(data):
     small, large = data.draw(st.sampled_from(units))
     n_units = data.draw(st.integers(1, 8))
     smaller = ts.bin(small, 1, *window, mask=mask, transform=transform)
-    before = [(t, v) for t, v in smaller.items()]
+    before = [(t, v) for t, v in smaller.items()]  # noqa: C416
     result = ts.bin(large, n_units, smaller=smaller, transform=transform)
     check_bins(
         axis, result, model, start, end, mask_model, large, n_units, transform

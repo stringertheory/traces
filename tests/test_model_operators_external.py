@@ -69,7 +69,7 @@ NAMED = {
 
 
 def is_bool(value):
-    return isinstance(value, (bool, np.bool_))
+    return isinstance(value, (bool, np.bool_))  # noqa: UP038
 
 
 def exactly(got, expected):
@@ -246,12 +246,14 @@ def test_exact_values(data):
     """Decimals, timedeltas and complex numbers work like in Python."""
     axis = data.draw(ANY_AXIS)
     a_values, b_values, symbols = data.draw(
-        st.sampled_from([
-            ([Decimal("0.1"), Decimal(3), None], [Decimal(2), 5], "+-*/%"),
-            ([datetime.timedelta(1), None], [datetime.timedelta(3)], "-/%"),
-            ([datetime.timedelta(1), None], [2, 3], "*/"),
-            ([1j, 2 + 1j, None], [1, 2.5], "+-*/"),
-        ])
+        st.sampled_from(
+            [
+                ([Decimal("0.1"), Decimal(3), None], [Decimal(2), 5], "+-*/%"),
+                ([datetime.timedelta(1), None], [datetime.timedelta(3)], "-/%"),
+                ([datetime.timedelta(1), None], [2, 3], "*/"),
+                ([1j, 2 + 1j, None], [1, 2.5], "+-*/"),
+            ]
+        )
     )
     a, model_a = data.draw(pairs(axis, st.sampled_from(a_values)))
     b, model_b = data.draw(pairs(axis, st.sampled_from(b_values)))
@@ -314,12 +316,14 @@ def test_operation(data):
     b, model_b = data.draw(pairs(axis, ANY_VALUE))
     x = data.draw(ANY_VALUE)
     function = data.draw(
-        st.sampled_from([
-            lambda x, y: (x, y),
-            lambda x, y: x if x is not None else y,
-            lambda x, y: x == y,
-            lambda x, y: y,
-        ])
+        st.sampled_from(
+            [
+                lambda x, y: (x, y),
+                lambda x, y: x if x is not None else y,
+                lambda x, y: x == y,
+                lambda x, y: y,
+            ]
+        )
     )
     for other, other_model in ((b, model_b), (x, constant(x))):
         models = [model, other_model]
@@ -375,7 +379,7 @@ def test_to_bool(data, invert):
     results += [~a] if invert else [a.to_bool()]
     for result in results:
         assert same_items(result.items(), expected.points)
-        assert all(v is None or type(v) is bool for _, v in result)
+        assert all(v is None or type(v) is bool for _, v in result)  # noqa: E721
         assert exactly(result.default, expected.default)
 
     default = data.draw(ANY_VALUE)

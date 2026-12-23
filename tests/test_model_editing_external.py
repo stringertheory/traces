@@ -454,7 +454,7 @@ def test_is_not_none(data):
         old = ts.exists()
     for result in (ts.is_not_none(), old):
         assert_same(result, expected, axis)
-        assert all(type(v) is bool for _, v in result)
+        assert all(type(v) is bool for _, v in result)  # noqa: E721
     assert_same(ts, model, axis)
 
 
@@ -627,9 +627,9 @@ def test_repr(data):
     start = f"TimeSeries(default={model.default!r}, "
     text = repr(ts)
     assert text.startswith(start) and text.endswith(")")
-    items = eval(text[len(start) : -1], NAMES)  # noqa: S307
+    items = eval(text[len(start) : -1], NAMES)  # noqa: PGH001, S307
     assert same_items(items.items(), model.points)
-    assert same(eval(repr(ts.default), NAMES), model.default)  # noqa: S307
+    assert same(eval(repr(ts.default), NAMES), model.default)  # noqa: PGH001, S307
 
 
 @given(st.integers(0, 45), OTHER_VALUE)

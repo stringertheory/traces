@@ -111,7 +111,7 @@ def _in_zone(name):
 
 def _is_ordered_by_clock(axis):
     clock = [axis.time(tick).replace(tzinfo=None) for tick in range(-60, 61)]
-    return all(a < b for a, b in zip(clock, clock[1:], strict=False))
+    return all(a < b for a, b in zip(clock, clock[1:], strict=False))  # noqa: RUF007
 
 
 # interesting moments: leap day, ISO week 53, end of the year, a long month

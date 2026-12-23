@@ -47,7 +47,7 @@ PLOT_STYLE = {
 }
 
 
-def plot(
+def plot(  # noqa: C901
     ts,
     interpolate="previous",
     figure_width=12,

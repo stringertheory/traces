@@ -7,18 +7,18 @@ import matplotlib as mpl
 
 mpl.use("Agg")
 
-import matplotlib.dates
-import matplotlib.pyplot as plt
-import numpy as np
-import pandas as pd
-import pytest
-from hypothesis import given
-from hypothesis import strategies as st
-from matplotlib.cbook import STEP_LOOKUP_MAP
+import matplotlib.dates  # noqa: E402
+import matplotlib.pyplot as plt  # noqa: E402
+import numpy as np  # noqa: E402
+import pandas as pd  # noqa: E402
+import pytest  # noqa: E402
+from hypothesis import given  # noqa: E402
+from hypothesis import strategies as st  # noqa: E402
+from matplotlib.cbook import STEP_LOOKUP_MAP  # noqa: E402
 
-from traces import TimeSeries
-from traces.plot import plot
-from traces.utils import (
+from traces import TimeSeries  # noqa: E402
+from traces.plot import plot  # noqa: E402
+from traces.utils import (  # noqa: E402
     check_ordered,
     convert_args_to_list,
     fine,
@@ -31,8 +31,8 @@ from traces.utils import (
     wall_time,
 )
 
-from .reference_model import floor, is_nan
-from .strategies_external import (
+from .reference_model import floor, is_nan  # noqa: E402
+from .strategies_external import (  # noqa: E402
     ALL_AXES,
     NAN,
     any_values,
@@ -227,7 +227,7 @@ def test_equals(data, similar):
     """
     axis = data.draw(axes())
     values = st.sampled_from([0, 1, None])
-    a_points, b_points = [data.draw(points(axis, values)) for _ in "ab"]
+    a_points, b_points = (data.draw(points(axis, values)) for _ in "ab")
     if similar:
         b_points = a_points + b_points[:1]
     a, a_model = make_pair(a_points, data.draw(values))

@@ -33,9 +33,9 @@ def test_statistics_do_not_overflow_small_numpy_types(dtype):
     ts = TimeSeries(zip(days, [high, low, low], strict=True))
     month = timedelta(days=30)
     assert ts.sample_interval(month).tolist() == [200, 200, 100, 100]
-    ns = TimeSeries({
-        np.int64(10**15 * i): v for i, v in enumerate([high, low, low])
-    })
+    ns = TimeSeries(
+        {np.int64(10**15 * i): v for i, v in enumerate([high, low, low])}
+    )
     assert ns.mean() == 150
     assert ns.mean(interpolate="linear") == 125
     histogram = Histogram([high, low])
@@ -66,11 +66,13 @@ def test_timestamp_units(unit):
 
 
 def test_nanosecond_timestamps():
-    ts = TimeSeries({
-        pd.Timestamp(0): 0,
-        pd.Timestamp(1900): 10,
-        pd.Timestamp(2000): 1,
-    })
+    ts = TimeSeries(
+        {
+            pd.Timestamp(0): 0,
+            pd.Timestamp(1900): 10,
+            pd.Timestamp(2000): 1,
+        }
+    )
     assert ts.mean() == pytest.approx(0.5)
 
 

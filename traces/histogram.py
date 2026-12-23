@@ -263,7 +263,7 @@ class Histogram:
         items = self._observed(include_zero)
         return items[0][0] if items else None
 
-    def _quantile_function(self, alpha=0.5, smallest_count=None):
+    def _quantile_function(self, alpha=0.5, smallest_count=None):  # noqa: C901
         """Return a function that returns the quantile values for this
         histogram.
 
