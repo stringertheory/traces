@@ -1070,13 +1070,7 @@ class TimeSeries:
             window_end = _minus(current_time, before - window)
 
             # calculate mean over window and add (t, v) tuple to list
-            try:
-                mean = ts.mean(window_start, window_end)
-            except TypeError as e:
-                if "NoneType" in str(e):
-                    mean = None
-                else:
-                    raise
+            mean = ts.mean(window_start, window_end)
             if isinstance(mean, Fraction):
                 mean = float(mean)
             result.append((utils.to_zone(current_time, zone), mean))
