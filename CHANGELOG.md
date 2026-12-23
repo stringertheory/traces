@@ -1,5 +1,54 @@
 # Changelog
 
+## [Unreleased]
+
+Results are now checked against a simple reference model with property-based
+tests. The rules are written down in `docs/semantics.rst`.
+
+### Changed
+
+These give a different result than 0.7.0 without being a plain bug fix:
+
+- An operator applies the same function to the defaults as to the values, so
+  `(a - b).default` is `a.default - b.default` instead of `None`. This includes
+  `*`, `&`, `|`, `^`, `threshold` and `operation` (#113, #279). An explicit
+  `operation(..., default=x)` works as before.
+- `-`, `*` and `threshold` give `None` where a value is `None`, instead of
+  raising a `TypeError`.
+- `bin()` keeps the last bin if the data ends in the middle of it.
+- `NaN` and `NaT` raise a `ValueError` when used as a time (#230), and a
+  `DataFrame` as data raises a `TypeError` with an explanation (#123).
+- An `EventSeries` stays sorted with `+=`, `*=`, `insert` and item assignment.
+- `from_json` turns object keys that are numbers into numbers. A key like
+  `"20200101"` used to become a date.
+- `del ts[a:]` removes the last measurement too.
+- `sample` and `moving_average` calculate each time from the start, so that
+  rounding errors don't add up, and include `end` if it's only missed by
+  rounding.
+- `Histogram` raises for `alpha` outside of 0 to 0.5, and for the minimum,
+  maximum or quantiles of values that can't be ordered.
+
+### Added
+
+- `+ - * / // % **` with a series or constant on either side, `-ts`, `+ts` and
+  `abs(ts)` (#282, #283, #284).
+- `bin()` by months and years, and by several days or weeks.
+- Time zones in `datetime_floor`, `bin` and `distribution_by_*`.
+
+### Fixed
+
+- `mean` and `distribution` counted time at the wrong value for large integer
+  times, such as nanoseconds since 1970.
+- `datetime_floor` to weeks could return a later date.
+- `sample_interval` with `"max"` or `"min"` used the value before the interval.
+- `sample` ignored its mask, and a mask by itself had to be equal to `True`.
+- `n_points` counted a point twice where two parts of a mask touch.
+- `set_many(compact=True)` on a series with data dropped changes.
+- `merge` of a generator was empty.
+- `Histogram.quantile(0, alpha=0)` wasn't the minimum.
+- And others, with a test for each in `tests/test_confirmed_bugs.py` and
+  `tests/test_found_bugs.py`.
+
 ## [0.6.5] - In Development
 
 ### Added
