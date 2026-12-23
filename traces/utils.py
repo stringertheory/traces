@@ -195,7 +195,12 @@ def _in_same_zone(naive, dt, is_dst=None):
             )
         )
     if hasattr(dt.tzinfo, "localize"):
-        return dt.tzinfo.normalize(dt.tzinfo.localize(naive, is_dst=is_dst))
+        tz = dt.tzinfo
+        result = tz.normalize(tz.localize(naive, is_dst=is_dst))
+        if result.replace(tzinfo=None) < naive:
+            # the clock skips this, so go forward and not back
+            result = tz.normalize(tz.localize(naive, is_dst=False))
+        return result
     # the same fold only makes sense for a time near to `dt`
     is_near = abs(naive - dt.replace(tzinfo=None)) < datetime.timedelta(days=1)
     local = naive.replace(tzinfo=dt.tzinfo, fold=dt.fold if is_near else 0)

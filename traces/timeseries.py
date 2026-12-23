@@ -45,6 +45,15 @@ def _as_duration(value, time):
     return value
 
 
+def _minus(a, b):
+    """The difference, without turning a Fraction into a float."""
+    if isinstance(a, Fraction) and isinstance(b, float):
+        return a - Fraction(b)
+    if isinstance(a, float) and isinstance(b, Fraction):
+        return Fraction(a) - b
+    return a - b
+
+
 def _check_whole_days(time, *durations):
     """If the times are dates, then less than a day can't be added."""
     if type(time) is datetime.date and any(
@@ -189,10 +198,10 @@ class TimeSeries:
         clock says, which is wrong if the clocks changed in between. It
         also puts them in that order. So those are converted to UTC.
         """
-        if self._is_real_time or not self._d:
+        if self._is_real_time:
             return self
-        first = next(iter(self._d))
-        if getattr(first, "tzinfo", None) is None:
+        first = next(iter(self._d), None)
+        if first is not None and getattr(first, "tzinfo", None) is None:
             return self
 
         result = object.__new__(type(self))
@@ -778,8 +787,14 @@ class TimeSeries:
         step = _as_duration(sampling_period, start)
         is_date = isinstance(start, datetime.date)
         is_number = not isinstance(sampling_period, datetime.timedelta)
-        if not isinstance(step, float) and not (
-            is_date and is_number and step.total_seconds() != sampling_period
+        if (
+            not isinstance(step, float)
+            and not isinstance(start, float)
+            and not (
+                is_date
+                and is_number
+                and step.total_seconds() != sampling_period
+            )
         ):
             # these can be added up without rounding errors
             time = start
@@ -800,13 +815,16 @@ class TimeSeries:
             times = (start + n * step for n in itertools.count())
 
         for time in times:
+            # 3 * 0.1 is a bit more than 0.3, but it's meant to be the end
+            if (
+                isinstance(time, float)
+                and abs(time - end) < 1e-9 * sampling_period
+            ):
+                yield end
+                break
             if time > end:
                 break
             yield time
-
-        # 3 * 0.1 is a bit more than 0.3, but it's meant to be the end
-        if isinstance(time, float) and time - end < 1e-9 * sampling_period:
-            yield end
 
     def sample(
         self,
@@ -843,7 +861,7 @@ class TimeSeries:
 
         """
         ts = self._in_real_time()
-        zone = self._time_zone(start, mask)
+        zone = self._time_zone(start, mask, end)
         start, end, mask = ts._check_boundaries(start, end, mask=mask)
 
         self._check_regularization(start, end, sampling_period)
@@ -877,10 +895,10 @@ class TimeSeries:
                 next_time, next_value = next(measurements, (infinity.inf, None))
             yield value
 
-    def _time_zone(self, start, mask=None):
+    def _time_zone(self, start, mask=None, end=None):
         """The time zone of the time where a calculation starts."""
         if start is None:
-            series = self if mask is None else mask
+            series = self if mask is None or end is not None else mask
             start = next(iter(series._d), None)
         return getattr(start, "tzinfo", None)
 
@@ -915,14 +933,24 @@ class TimeSeries:
             raise ImportError(msg) from error
 
         if idx is None:
-            start, end = self._check_span(start, end)
+            zone = self._time_zone(start)
+            start, end = self._in_real_time()._check_span(
+                utils.real_time(start), utils.real_time(end)
+            )
             sampling_period = self._check_regularization(
-                utils.real_time(start), utils.real_time(end), sampling_period
+                start, end, sampling_period
             )
             # create index on [start, end)
+            first, last = pd.Timestamp(start), pd.Timestamp(end)
+            if zone is not None:
+                # so that every period has the same length, also when the
+                # clocks change, and the offsets can be different
+                first, last = first.tz_convert("UTC"), last.tz_convert("UTC")
             idx = pd.date_range(
-                start, end, freq=sampling_period, inclusive="both"
+                first, last, freq=sampling_period, inclusive="both"
             )
+            if zone is not None:
+                idx = idx.tz_convert(zone)
         else:
             start, end = self._check_span(idx[0], idx[-1])
             if not idx.is_monotonic_increasing:
@@ -996,8 +1024,8 @@ class TimeSeries:
 
         ts = self._in_real_time()
         zone = self._time_zone(start)
-        start, end = ts._check_span(start, end)
         start, end = utils.real_time(start), utils.real_time(end)
+        start, end = ts._check_span(start, end)
 
         # default to sampling_period if not given
         if window_size is None:
@@ -1008,19 +1036,17 @@ class TimeSeries:
         window = _as_duration(window_size, start)
         if placement == "center":
             before = window / 2
-            if isinstance(window, numbers.Integral) and isinstance(
-                start, numbers.Integral
-            ):
+            if isinstance(window, numbers.Real):
                 # stay exact when the times are too large for a float
-                before = Fraction(int(window), 2)
+                before = Fraction(utils.plain(window)) / 2
         else:
             before = 0 * window if placement == "left" else window
         _check_whole_days(start, window, before)
 
         result = []
         for current_time in self._regular_times(start, end, sampling_period):
-            window_start = current_time - before
-            window_end = window_start + window
+            window_start = _minus(current_time, before)
+            window_end = _minus(window_start, -window)
 
             # calculate mean over window and add (t, v) tuple to list
             try:
@@ -1095,6 +1121,8 @@ class TimeSeries:
 
             smaller (optional): Result of an earlier call with smaller
                 bins. Add up those instead of starting from the data.
+                Then `start`, `end` and `mask` are the ones that were
+                used for the smaller bins.
 
             transform (str): Name of the method to use for each bin:
                 "distribution" (default), "n_points" or "mean".
@@ -1107,7 +1135,7 @@ class TimeSeries:
         if mask is not None and mask.is_empty():
             return SortedDict()
 
-        if start is not None and start == end:
+        if start is not None and utils.real_time(start) == utils.real_time(end):
             return SortedDict()
 
         # use smaller if available
@@ -1130,7 +1158,7 @@ class TimeSeries:
             )
 
         ts = self._in_real_time()
-        zone = self._time_zone(start, mask)
+        zone = self._time_zone(start, mask, end)
         start, end, mask = ts._check_boundaries(start, end, mask=mask)
         if end in (infinity.inf, -infinity.inf):
             msg = "start and end must be finite"
@@ -1221,7 +1249,7 @@ class TimeSeries:
         for i_start, i_end in self._masked_periods(mask):
             for t0, t1, value in ts.iterperiods(i_start, i_end):
                 duration = utils.duration_to_number(
-                    t1 - t0,
+                    _minus(t1, t0),
                     units="seconds",
                 )
                 if interpolate == "linear":
@@ -1287,20 +1315,21 @@ class TimeSeries:
         if not self.n_measurements():
             return 0
 
-        start, end, mask = self._check_boundaries(start, end, mask=mask)
+        ts = self._in_real_time()
+        start, end, mask = ts._check_boundaries(start, end, mask=mask)
 
         count = 0
         for i_start, i_end in self._masked_periods(mask):
             end_count = (
-                self._d.bisect_right(i_end)
+                ts._d.bisect_right(i_end)
                 if include_end
-                else self._d.bisect_left(i_end)
+                else ts._d.bisect_left(i_end)
             )
 
             start_count = (
-                self._d.bisect_left(i_start)
+                ts._d.bisect_left(i_start)
                 if include_start
-                else self._d.bisect_right(i_start)
+                else ts._d.bisect_right(i_start)
             )
 
             count += end_count - start_count
@@ -2089,10 +2118,18 @@ class TimeSeries:
 
         return start, end, mask
 
+    def _check_local_span(self, start, end):
+        """Like _check_span, but compare in real time."""
+        zone = self._time_zone(start)
+        start, end = self._in_real_time()._check_span(
+            utils.real_time(start), utils.real_time(end)
+        )
+        return utils.to_zone(start, zone), utils.to_zone(end, zone)
+
     def distribution_by_hour_of_day(
         self, first=0, last=23, start=None, end=None
     ):
-        start, end, mask = self._check_boundaries(start, end)
+        start, end = self._check_local_span(start, end)
 
         result = []
         for hour in range(first, last + 1):
@@ -2104,7 +2141,7 @@ class TimeSeries:
     def distribution_by_day_of_week(
         self, first=0, last=6, start=None, end=None
     ):
-        start, end, mask = self._check_boundaries(start, end)
+        start, end = self._check_local_span(start, end)
 
         result = []
         for week in range(first, last + 1):
@@ -2181,22 +2218,31 @@ class TimeSeries:
         )
 
 
+def _slice_in_real_time(domain, start, end):
+    """Slice a series of True and False, and end with False."""
+    zone = getattr(start, "tzinfo", None)
+    sliced = domain._in_real_time().slice(
+        utils.real_time(start), utils.real_time(end)
+    )
+    result = TimeSeries(default=False)
+    for time, value in sliced:
+        result[utils.to_zone(time, zone)] = value
+    result[end] = False
+    return result
+
+
 def hour_of_day(start, end, hour):
     # start should be date, or if datetime, will use date of datetime
     floored = utils.datetime_floor(start)
 
     domain = TimeSeries(default=False)
-    for day_start in utils.datetime_range(
-        floored, end, "days", inclusive_end=True
-    ):
+    for day_start in utils.bin_edges(floored, end, "days", 1):
         interval_start = utils.wall_time(day_start, hour)
         interval_end = utils.wall_time(day_start, hour + 1)
         domain[interval_start] = True
         domain[interval_end] = False
 
-    result = domain.slice(start, end)
-    result[end] = False
-    return result
+    return _slice_in_real_time(domain, start, end)
 
 
 def day_of_week(start, end, weekday):
@@ -2206,21 +2252,10 @@ def day_of_week(start, end, weekday):
     # start should be date, or if datetime, will use date of datetime
     floored = utils.floor_same_type(start, "days")
 
-    next_week = utils.datetime_shift(floored, "days", 7)
-    for day in utils.datetime_range(floored, next_week, "days"):
-        if day.weekday() == number:
-            first_day = day
-            break
-
     domain = TimeSeries(default=False)
-    for week_start in utils.datetime_range(
-        first_day, end, "weeks", inclusive_end=True
-    ):
-        interval_start = week_start
-        interval_end = utils.datetime_shift(interval_start, "days", 1)
-        domain[interval_start] = True
+    days = utils.bin_edges(floored, end, "days", 1)
+    for interval_start, interval_end in utils.pairwise(days):
+        domain[interval_start] = interval_start.weekday() == number
         domain[interval_end] = False
 
-    result = domain.slice(start, end)
-    result[end] = False
-    return result
+    return _slice_in_real_time(domain, start, end)
