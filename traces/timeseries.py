@@ -1072,8 +1072,9 @@ class TimeSeries:
             if isinstance(window, numbers.Real):
                 # stay exact when the times are too large for a float
                 before = Fraction(utils.plain(window)) / 2
-                if before.denominator == 1:
-                    # just as exact, and faster
+                is_float = isinstance(start, float) and abs(start) >= 2**50
+                if before.denominator == 1 and not is_float:
+                    # faster, and exact unless a float is this large
                     before = int(before)
         else:
             before = 0 * window if placement == "left" else window
@@ -1174,14 +1175,11 @@ class TimeSeries:
                 msg = "can't add up the means of smaller bins"
                 raise ValueError(msg)
             small_bins = sorted(smaller)
-            bins = list(
-                utils.datetime_range(
-                    utils.floor_same_type(small_bins[0], unit, n_units),
-                    small_bins[-1],
-                    unit,
-                    n_units=n_units,
-                    inclusive_end=True,
-                )
+            bins = utils.bin_edges(
+                utils.floor_same_type(small_bins[0], unit, n_units),
+                small_bins[-1],
+                unit,
+                n_units,
             )
             return self.rebin(
                 smaller, lambda x: bins[bisect.bisect_right(bins, x) - 1]

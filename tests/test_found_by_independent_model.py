@@ -4,6 +4,7 @@ without seeing the library or the first model.
 
 import pickle
 from datetime import date, datetime
+from zoneinfo import ZoneInfo
 
 import pytest
 
@@ -64,3 +65,19 @@ def test_dates_have_no_hours():
     ts = TimeSeries({date(2024, 1, 1): 1, date(2024, 1, 3): 2})
     with pytest.raises(ValueError):
         ts.distribution_by_hour_of_day()
+
+
+@pytest.mark.parametrize("unit", ["hours", "days"])
+def test_bins_from_smaller_bins_after_a_skipped_midnight(unit):
+    zone = ZoneInfo("America/Sao_Paulo")
+    start = datetime(2018, 11, 4, 12, tzinfo=zone)
+    end = datetime(2018, 11, 6, 12, tzinfo=zone)
+    ts = TimeSeries(default=1)
+    smaller = ts.bin(unit, start=start, end=end)
+    added_up = ts.bin("days", smaller=smaller)
+    assert list(added_up) == [
+        datetime(2018, 11, 4, 1, tzinfo=zone),
+        datetime(2018, 11, 5, tzinfo=zone),
+        datetime(2018, 11, 6, tzinfo=zone),
+    ]
+    assert added_up == ts.bin("days", start=start, end=end)

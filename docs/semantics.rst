@@ -45,7 +45,8 @@ Everything else follows from that:
   time as equal, also if one is in the hour that is repeated when the clocks
   go back. So measurements at the same clock time in both of those hours
   overwrite each other, and looking up a value by ``ts[t]`` goes by the
-  clock. Use UTC for the times if that hour matters.
+  clock. Everything with a duration, so also ``sample``, goes by real time.
+  Use UTC for the times if that hour matters.
 * The result never depends on the size of the times. Integer nanosecond
   timestamps give the same answer as the same series shifted to zero.
 
