@@ -876,11 +876,13 @@ class TimeSeries:
             for time in self._regular_times(t0, t1, sampling_period)
         ]
         if interpolate == "previous":
-            samples = zip(times, ts._get_sorted(times), strict=True)
+            values = ts._get_sorted(times)
+        elif interpolate == "linear":
+            values = ts._get_sorted_linear(times)
         else:
-            samples = (
-                (time, ts.get(time, interpolate=interpolate)) for time in times
-            )
+            # raises the error for an unknown method
+            values = [ts.get(time, interpolate=interpolate) for time in times]
+        samples = zip(times, values, strict=True)
         if zone is None:
             return list(samples)
         return [(utils.to_zone(time, zone), value) for time, value in samples]
@@ -898,6 +900,21 @@ class TimeSeries:
                 value = next_value
                 next_time, next_value = next(measurements, (infinity.inf, None))
             yield value
+
+    def _get_sorted_linear(self, times):
+        """The same as _get_sorted, with linear interpolation."""
+        measurements = iter(self.items())
+        left_time, left_value = None, self.default
+        right = next(measurements, None)
+        for time in times:
+            while right is not None and right[0] <= time:
+                left_time, left_value = right
+                right = next(measurements, None)
+            if left_time is None or right is None or time == left_time:
+                yield left_value
+            else:
+                share = (time - left_time) / (right[0] - left_time)
+                yield self.linear_interpolate(left_value, right[1], share)
 
     def _time_zone(self, start, mask=None, end=None):
         """The time zone of the time where a calculation starts."""
@@ -1055,6 +1072,9 @@ class TimeSeries:
             if isinstance(window, numbers.Real):
                 # stay exact when the times are too large for a float
                 before = Fraction(utils.plain(window)) / 2
+                if before.denominator == 1:
+                    # just as exact, and faster
+                    before = int(before)
         else:
             before = 0 * window if placement == "left" else window
         _check_whole_days(start, window, before)
