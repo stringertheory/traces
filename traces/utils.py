@@ -36,8 +36,14 @@ def check_ordered(*times):
             raise ValueError(msg)
 
 
+_PLAIN_TYPES = frozenset({int, float, bool, str, type(None)})
+
+
 def is_same(value, other):
     """Compare two values, where arrays are the same if every element is."""
+    if type(value) in _PLAIN_TYPES and type(other) in _PLAIN_TYPES:
+        return value == other
+
     shape = getattr(value, "shape", None)
     other_shape = getattr(other, "shape", None)
     if (shape or other_shape) and shape != other_shape:

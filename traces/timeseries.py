@@ -351,11 +351,14 @@ class TimeSeries:
         new = SortedDict(data)
         value = self.default
         if not self._d:
+            kept = {}
             for t, new_value in new.items():
-                if new_value is value or utils.is_same(new_value, value):
-                    del new._dict[t]
+                if new_value is value:
+                    continue
+                if not utils.is_same(new_value, value):
+                    kept[t] = new_value
                 value = new_value
-            new._keys = list(filter(new._dict.__contains__, new._keys))
+            new._dict, new._keys = kept, list(kept)
             self._d = new
             return
 
