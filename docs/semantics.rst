@@ -82,7 +82,8 @@ Distribution, mean and sampling
   With ``interpolate="linear"`` each period counts at its average value.
 * With ``interpolate="linear"`` the value is on the straight line between
   the measurements before and after. At the time of a measurement it is that
-  measurement, and after the last one it stays the same.
+  measurement, and after the last one it stays the same. Next to a
+  measurement of ``None`` it isn't known, so ``None``.
 * ``mean`` is the time-weighted average of ``distribution``. Time at
   ``None`` is left out of both the sum and the total; if there is nothing
   else, the mean is ``None``.
@@ -148,7 +149,7 @@ Merging and operators
   ``threshold`` and ``operation``, and for a constant on either side.
   ``operation(..., default=x)`` sets the default to ``x`` instead.
 * If the function raises an error for the defaults: the default is ``None``
-  if one of the series has a default of ``None``, because then the result
+  if one of the defaults (or the constant) is ``None``, because then the result
   isn't known. Otherwise the error is raised.
 * Arithmetic, ``^`` and ``threshold`` give ``None`` where an operand is
   ``None``. The functions given to ``merge`` and ``operation`` are called

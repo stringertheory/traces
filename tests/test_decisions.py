@@ -189,3 +189,27 @@ def test_midnight_that_does_not_exist():
     bins = ts.bin("days", start=late)
     assert [(t.day, t.hour) for t in bins] == [(4, 1), (5, 0)]
     assert utils.datetime_floor(late, "days").hour == 1
+
+
+def test_a_constant_none_is_not_known():
+    ts = TimeSeries(default=1)
+    assert ts.operation(None, operator.add).default is None
+    assert ts.operation(TimeSeries(), operator.add).default is None
+
+
+def test_linear_interpolation_next_to_none_is_not_known():
+    ts = TimeSeries({0: 1, 2: None, 4: 3, 6: 5})
+    assert [v for _, v in ts.sample(1, interpolate="linear")] == [
+        *(1, None, None, None),
+        *(3, 4, 5),
+    ]
+    assert ts.mean(interpolate="linear") == 4
+
+
+def test_slice_with_a_step():
+    ts = TimeSeries({0: 1, 1: 2})
+    with pytest.raises(ValueError):
+        del ts[0:9:3]
+    with pytest.raises(ValueError):
+        ts[0:9:3] = 1
+    assert ts.items() == [(0, 1), (1, 2)]

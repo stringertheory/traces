@@ -1,5 +1,6 @@
 """Wrong answers found after the first 20 that need pandas or numpy."""
 
+import copy
 import warnings
 from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
@@ -176,3 +177,13 @@ def test_floor_in_the_repeated_hour():
         assert moment - floor == timedelta(minutes=45)
     later = datetime(2020, 11, 1, 1, 45, tzinfo=ZoneInfo(NEW_YORK), fold=1)
     assert utils.datetime_floor(later, "hours").fold == 1
+
+
+@pytest.mark.parametrize("value", [np.array([1, 2]), pd.NA])
+def test_merge_and_compare_unusual_values(value):
+    a = TimeSeries({0: value, 1: value})
+    b = TimeSeries({0: 1})
+    assert [t for t, _ in TimeSeries.merge([a, b])] == [0]
+    same = TimeSeries({0: value, 1: copy.copy(value)})
+    assert a == same
+    assert a != TimeSeries({0: value, 1: 5})

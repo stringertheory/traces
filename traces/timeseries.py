@@ -173,6 +173,8 @@ class TimeSeries:
 
     @staticmethod
     def linear_interpolate(v0, v1, t):
+        if v0 is None or v1 is None:
+            return None
         if type(v0) not in (int, float) or type(v1) not in (int, float):
             v0, v1 = utils.plain(v0), utils.plain(v1)
         return v0 + t * (v1 - v0)
@@ -1741,11 +1743,12 @@ class TimeSeries:
         """
 
         if default is NotGiven:
-            is_series = isinstance(other, TimeSeries)
-            other_default = other.default if is_series else other
+            other_default = (
+                other.default if isinstance(other, TimeSeries) else other
+            )
             default = _function_of_defaults(
                 function,
-                [self.default, other_default] if is_series else [self.default],
+                [self.default, other_default],
                 self.default,
                 other_default,
             )
@@ -1839,9 +1842,16 @@ class TimeSeries:
         """logical_xor(t) = self(t) ^ other(t)."""
         return self._arithmetic(lambda x, y: bool(x) ^ bool(y), other)
 
+    @staticmethod
+    def _check_no_step(interval):
+        if interval.step is not None:
+            msg = f"an interval of time can't have a step, got {interval!r}"
+            raise ValueError(msg)
+
     def __setitem__(self, time, value):
         """Allow a[time] = value syntax or a a[start:end]=value."""
         if isinstance(time, slice):
+            self._check_no_step(time)
             return self.set_interval(time.start, time.stop, value)
         else:
             return self.set(time, value)
@@ -1857,6 +1867,7 @@ class TimeSeries:
     def __delitem__(self, time):
         """Allow del[time] syntax."""
         if isinstance(time, slice):
+            self._check_no_step(time)
             return self.remove_points_from_interval(time.start, time.stop)
         else:
             return self.remove(time)
@@ -1962,7 +1973,13 @@ class TimeSeries:
         if not isinstance(other, TimeSeries):
             return NotImplemented
         # compare as part of a list, which is how the values are compared
-        return [self.default, *self.items()] == [other.default, *other.items()]
+        mine = [self.default, *self.items()]
+        others = [other.default, *other.items()]
+        try:
+            return mine == others
+        except (TypeError, ValueError):
+            # some of the values are arrays or pandas.NA
+            return utils.is_same(mine, others)
 
     def equals(self, other, start=None, end=None):
         """Whether two time series have the same value at all times from

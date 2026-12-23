@@ -44,6 +44,12 @@ def is_same(value, other):
     if type(value) in _PLAIN_TYPES and type(other) in _PLAIN_TYPES:
         return value == other
 
+    if type(value) in (list, tuple) and type(other) is type(value):
+        # the same object counts as the same, as it does for Python
+        return len(value) == len(other) and all(
+            x is y or is_same(x, y) for x, y in zip(value, other, strict=True)
+        )
+
     shape = getattr(value, "shape", None)
     other_shape = getattr(other, "shape", None)
     if (shape or other_shape) and shape != other_shape:
