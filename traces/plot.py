@@ -74,7 +74,8 @@ def plot(
     if aspect_ratio is None:
         try:
             n_unique_values = len(ts.distribution())
-        except KeyError:
+        except (KeyError, TypeError, ValueError):
+            # less than two points, or values that can't be counted
             n_unique_values = 0
         scaled = min(MAX_ASPECT_POINTS, max(2, n_unique_values) - 2)
         aspect_ratio = MIN_ASPECT_RATIO + (

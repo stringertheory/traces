@@ -1,6 +1,10 @@
+import bisect
+import itertools
 import math
+import numbers
 
 from .sorted_dict import SortedDict
+from .utils import plain
 
 
 class UnorderableElements(TypeError):
@@ -9,6 +13,13 @@ class UnorderableElements(TypeError):
 
 class UnhashableType(TypeError):
     pass
+
+
+def _one_nan(key):
+    """NaN isn't equal to itself, so use one object for all of them."""
+    if key != key and isinstance(key, numbers.Real):
+        return math.nan
+    return key
 
 
 class Histogram:
@@ -31,7 +42,12 @@ class Histogram:
             return
         self._d = dict(self._d.items())
 
+    def __repr__(self):
+        items = ", ".join(f"{k!r}: {v!r}" for k, v in self.items())
+        return f"{type(self).__name__}({{{items}}})"
+
     def __getitem__(self, key):
+        key = _one_nan(key)
         try:
             result = self._d[key]
         except KeyError:
@@ -47,6 +63,7 @@ class Histogram:
     def __setitem__(self, key, value):
         if key != key:
             # NaN has no place in a sorted list
+            key = _one_nan(key)
             self._use_unsorted()
 
         try:
@@ -66,7 +83,7 @@ class Histogram:
             raise
 
     def __contains__(self, key):
-        return key in self._d
+        return _one_nan(key) in self._d
 
     def __len__(self):
         return len(self._d)
@@ -108,10 +125,16 @@ class Histogram:
         return sum(self.values())
 
     def _prepare_for_stats(self):
-        """Removes None values and calculates total."""
-        clean = self._discard_value(None)
-        total = clean.total()
-        return clean, total
+        """List of (value, count) without None and without zero counts,
+        and the total.
+
+        """
+        clean = [
+            (plain(value), plain(count))
+            for value, count in self.items()
+            if value is not None and count != 0
+        ]
+        return clean, sum(count for _, count in clean)
 
     def mean(self):
         """Mean of the distribution."""
@@ -119,7 +142,7 @@ class Histogram:
         if not total:
             return None
 
-        weighted_sum = sum(key * value for key, value in clean.items())
+        weighted_sum = sum(value * count for value, count in clean)
         return weighted_sum / total
 
     def variance(self):
@@ -130,17 +153,14 @@ class Histogram:
 
         mean = self.mean()
         weighted_central_moment = sum(
-            count * (value - mean) ** 2 for value, count in clean.items()
+            count * (value - mean) ** 2 for value, count in clean
         )
         return weighted_central_moment / total
 
     def standard_deviation(self):
         """Standard deviation of the distribution."""
-        clean, total = self._prepare_for_stats()
-        if not total:
-            return None
-
-        return math.sqrt(clean.variance())
+        variance = self.variance()
+        return None if variance is None else math.sqrt(variance)
 
     def normalized(self):
         """Return a normalized version of the histogram where the values sum
@@ -153,14 +173,6 @@ class Histogram:
             result[value] = count / total
         return result
 
-    def _discard_value(self, value):
-        if value not in self:
-            return self
-        else:
-            return self.__class__.from_dict(
-                {k: v for k, v in self.items() if k is not value}
-            )
-
     def _observed(self, include_zero=False):
         """List of (value, count) pairs in order of value, without None
         and without values that have a count of zero.
@@ -168,12 +180,15 @@ class Histogram:
         If NaN is one of the values, return only that, because there is
         no order for it.
         """
-        clean = self._discard_value(None)
-        items = [(k, n) for k, n in clean.items() if n > 0 or include_zero]
+        items = [
+            (key, plain(count))
+            for key, count in self.items()
+            if key is not None and (count > 0 or include_zero)
+        ]
         for key, count in items:
             if key != key:
                 return [(key, count)]
-        if isinstance(clean._d, dict):
+        if isinstance(self._d, dict):
             try:
                 items.sort(key=lambda item: item[0])
             except TypeError as error:
@@ -200,12 +215,13 @@ class Histogram:
             msg = f"invalid alpha {alpha}, need `0 <= alpha <= 0.5`"
             raise ValueError(msg)
 
-        observed = self._observed()
+        observed = [(plain(v), n) for v, n in self._observed()]
         if not observed:
             return lambda q: None
-        total = sum(count for _, count in observed)
 
-        smallest_observed_count = min(count for _, count in observed)
+        values = [value for value, _ in observed]
+        counts = [count for _, count in observed]
+        smallest_observed_count = min(counts)
         if smallest_count is None:
             smallest_count = smallest_observed_count
         else:
@@ -213,55 +229,41 @@ class Histogram:
 
         beta = alpha * smallest_count
 
-        cumulative_sum = 0
-        inverse = SortedDict()
-        for value, count in observed:
-            inverse[(cumulative_sum + beta) / total] = value
-            cumulative_sum += count
-            inverse[(cumulative_sum - beta) / total] = value
+        # The value at each index is the quantile from q = first[index]
+        # up to last[index]. These are lists and not a dictionary, because
+        # they can round to the same number if one count is tiny.
+        cumulative = [0, *itertools.accumulate(counts)]
+        total = cumulative[-1]
+        first = [(c + beta) / total for c in cumulative[:-1]]
+        last = [(c - beta) / total for c in cumulative[1:]]
 
-        # get maximum and minimum q values
-        q_min = inverse.keys()[0]
-        q_max = inverse.keys()[-1]
+        # A sum of floats is a bit off, so 0.5 might not be exactly in the
+        # middle of the counts of a normalized histogram.
+        is_exact = all(isinstance(c, numbers.Rational) for c in counts)
+        tolerance = 0 if is_exact else len(counts) * 2.0**-52
 
         def function(q):
-            if q < 0.0 or q > 1.0:
+            if not 0 <= q <= 1:
                 msg = f"invalid quantile {q}, need `0 <= q <= 1`"
                 raise ValueError(msg)
-            elif q < q_min:
-                q = q_min
-            elif q > q_max:
-                q = q_max
+            if q <= first[0]:
+                return values[0]
+            if q >= last[-1]:
+                return values[-1]
 
-            # there is nothing below the minimum to average with
-            if q == q_min:
-                return inverse[q]
+            index = bisect.bisect_right(first, q) - 1
+            if beta == 0:
+                # exactly between two values
+                if index > 0 and q - first[index] <= tolerance:
+                    return 0.5 * (values[index - 1] + values[index])
+                if last[index] - q <= tolerance and index + 1 < len(values):
+                    return 0.5 * (values[index] + values[index + 1])
+            if q <= last[index]:
+                return values[index]
 
-            if beta > 0:
-                if q in inverse:
-                    result = inverse[q]
-                else:
-                    previous_index = inverse.bisect_left(q) - 1
-                    x1 = inverse.keys()[previous_index]
-                    x2 = inverse.keys()[previous_index + 1]
-                    y1 = inverse[x1]
-                    y2 = inverse[x2]
-                    result = (y2 - y1) * (q - x1) / (x2 - x1) + y1
-
-            else:
-                if q in inverse:
-                    previous_index = inverse.bisect_left(q) - 1
-                    x1 = inverse.keys()[previous_index]
-                    x2 = inverse.keys()[previous_index + 1]
-                    y1 = inverse[x1]
-                    y2 = inverse[x2]
-                    result = 0.5 * (y1 + y2)
-                else:
-                    previous_index = inverse.bisect_left(q) - 1
-                    x1 = inverse.keys()[previous_index]
-                    result = inverse[x1]
-
-            return result
+            q0, q1 = last[index], first[index + 1]
+            v0, v1 = values[index], values[index + 1]
+            return (v1 - v0) * (q - q0) / (q1 - q0) + v0
 
         return function
 

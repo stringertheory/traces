@@ -1,9 +1,44 @@
 import calendar
 import datetime
+import math
 import numbers
 from fractions import Fraction
 
 from .infinity import inf
+
+
+def plain(value):
+    """Convert a numpy number to a Python one, which can't overflow."""
+    if hasattr(value, "dtype") and getattr(value, "ndim", None) == 0:
+        return value.item()
+    return value
+
+
+def fine(duration):
+    """Give a pandas Timedelta its smallest unit, because dividing one that
+    is in seconds rounds to seconds.
+
+    """
+    if hasattr(duration, "as_unit"):
+        return duration.as_unit("ns")
+    return duration
+
+
+def check_ordered(*times):
+    """Refuse NaN and NaT, which are not before or after any time."""
+    for time in times:
+        if time != time:
+            msg = f"{time!r} can't be ordered, so it can't be used as a time"
+            raise ValueError(msg)
+
+
+def is_same(value, other):
+    """Compare two values, where arrays are the same if every element is."""
+    result = value == other
+    try:
+        return bool(result)
+    except ValueError:
+        return bool(getattr(result, "all", lambda: False)())
 
 
 def duration_to_number(duration, units="seconds"):
@@ -15,9 +50,15 @@ def duration_to_number(duration, units="seconds"):
 
     """
     if isinstance(duration, numbers.Integral | numbers.Real):
-        return duration
+        if isinstance(duration, float) and math.isinf(duration):
+            msg = "Can't convert infinite duration to number"
+            raise ValueError(msg)
+        return plain(duration)
     elif isinstance(duration, datetime.timedelta):
         if units == "seconds":
+            if hasattr(duration, "nanoseconds"):
+                # total_seconds() of pandas can leave out the nanoseconds
+                return duration / datetime.timedelta(seconds=1)
             return duration.total_seconds()
         else:
             msg = 'unit "%s" is not supported' % units
@@ -33,7 +74,7 @@ def duration_to_number(duration, units="seconds"):
 def time_midpoint(t0, t1):
     """Return the midpoint between two time values."""
     duration = t1 - t0
-    midpoint = t0 + duration / 2
+    midpoint = t0 + fine(duration) / 2
     if isinstance(duration, numbers.Integral):
         # a float can't hold the middle of large integers, e.g. epoch
         # timestamps in nanoseconds: it might even be outside [t0, t1]
@@ -77,6 +118,47 @@ def convert_args_to_list(args):
     return list_of_pairs
 
 
+def _knows_offset(dt):
+    """Whether arithmetic on this datetime is in real time. That's the case
+    for pandas and pytz, but not for a datetime with a ZoneInfo.
+
+    """
+    return hasattr(dt, "tz_localize") or hasattr(dt.tzinfo, "localize")
+
+
+def _in_same_zone(naive, dt, is_dst=None):
+    """Interpret a date and time in the time zone of `dt`.
+
+    If the clocks went back, so that this is not unique, take the one with
+    the same daylight saving time as `dt`.
+    """
+    if getattr(dt, "tzinfo", None) is None:
+        return naive
+    naive = naive.replace(tzinfo=None)
+    if is_dst is None:
+        is_dst = bool(dt.dst())
+    if hasattr(dt, "tz_localize"):
+        return (
+            type(dt)(naive)
+            .tz_localize(None)
+            .tz_localize(
+                dt.tzinfo, ambiguous=is_dst, nonexistent="shift_forward"
+            )
+        )
+    if hasattr(dt.tzinfo, "localize"):
+        return dt.tzinfo.normalize(dt.tzinfo.localize(naive, is_dst=is_dst))
+    return naive.replace(tzinfo=dt.tzinfo, fold=dt.fold)
+
+
+def wall_time(midnight, hours):
+    """The first time that the clock says this on the day of `midnight`."""
+    delta = datetime.timedelta(hours=hours)
+    if getattr(midnight, "tzinfo", None) is None:
+        return midnight + delta
+    naive = midnight.replace(tzinfo=None) + delta
+    return _in_same_zone(naive, midnight.replace(fold=0), is_dst=True)
+
+
 def datetime_shift(dt, unit, amount):
     """Add a number of units to a date or datetime."""
     if unit in ("months", "years"):
@@ -85,8 +167,21 @@ def datetime_shift(dt, unit, amount):
         year, month = dt.year + years, month + 1
         # e.g. one month after January 31 is the last day of February
         day = min(dt.day, calendar.monthrange(year, month)[1])
-        return dt.replace(year=year, month=month, day=day)
-    return dt + datetime.timedelta(**{unit: amount})
+        naive = dt.replace(year=year, month=month, day=day)
+        return _in_same_zone(naive, dt)
+
+    shifted = dt + datetime.timedelta(**{unit: amount})
+    tz = getattr(dt, "tzinfo", None)
+    if tz is None or not _knows_offset(dt):
+        return shifted
+    if unit in ("weeks", "days"):
+        # days start at midnight, also after the clocks have changed
+        naive = dt.replace(tzinfo=None) + datetime.timedelta(**{unit: amount})
+        return _in_same_zone(naive, dt)
+    if hasattr(dt, "tz_localize"):
+        return shifted
+    # pytz needs to update the offset
+    return tz.normalize(shifted)
 
 
 def datetime_range(start_dt, end_dt, unit, n_units=1, inclusive_end=False):
@@ -115,10 +210,7 @@ def datetime_range(start_dt, end_dt, unit, n_units=1, inclusive_end=False):
 def _at(dt, year, month=1, day=1, hour=0, minute=0, second=0):
     """A datetime in the same time zone as `dt`."""
     naive = datetime.datetime(year, month, day, hour, minute, second)
-    if hasattr(dt.tzinfo, "localize"):
-        # pytz needs to look up the offset for each datetime
-        return dt.tzinfo.localize(naive)
-    return naive.replace(tzinfo=dt.tzinfo)
+    return _in_same_zone(naive, dt)
 
 
 def floor_datetime(dt, unit, n_units=1):
@@ -130,6 +222,10 @@ def floor_datetime(dt, unit, n_units=1):
 
     The result has the same time zone as `dt`.
     """
+    if n_units <= 0:
+        msg = f"n_units must be > 0, got {n_units}"
+        raise ValueError(msg)
+
     if unit == "years":
         return _at(dt, dt.year - (dt.year - 1) % n_units)
     elif unit == "months":
@@ -170,6 +266,12 @@ def datetime_floor(value, unit="days", n_units=1):
     else:
         msg = f"must be date, datetime, or inf; got {value}"
         raise ValueError(msg)
+
+
+def floor_same_type(value, unit, n_units=1):
+    """Like datetime_floor, but the result for a date is a date."""
+    floored = datetime_floor(value, unit, n_units)
+    return floored.date() if type(value) is datetime.date else floored
 
 
 WEEKDAY_LOOKUP = {

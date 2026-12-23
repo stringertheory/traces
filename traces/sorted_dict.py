@@ -31,14 +31,15 @@ def _raise_unordered(key):
 
 def _check_ordered(keys):
     """Refuse NaN and NaT, the only common keys not equal to themselves."""
-    try:
-        # NaN spreads to the sum, which is the fastest way to find it
-        total = sum(keys)
-        if total == total:
-            return
-    except Exception:  # noqa: S110
-        # not numbers, or too large to add up
-        pass
+    if type(next(iter(keys), None)) in (int, float):
+        try:
+            # NaN spreads to the sum, which is the fastest way to find it
+            total = sum(keys)
+            if total == total:
+                return
+        except Exception:  # noqa: S110
+            # not all numbers, or too large to add up
+            pass
 
     if not all(map(operator.eq, keys, keys)):
         _raise_unordered(next(k for k in keys if k != k))
@@ -70,7 +71,10 @@ class SortedDict:
         # compared leaves this object as it was
         if self._dict:
             old = self._dict
-            added = [k for k in new if k not in old]
+            if old.keys().isdisjoint(new):
+                added = list(new)
+            else:
+                added = [k for k in new if k not in old]
             if added:
                 # this is fast, because the first part is in order already
                 self._keys = sorted(self._keys + added)

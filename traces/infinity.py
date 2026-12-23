@@ -139,6 +139,12 @@ class Infinity:
         # a quotient just below zero rounds down to -1
         return 0 if other == 0 or self.positive == (other > 0) else -1
 
+    def __rmod__(self, other):
+        if _is_nan(other) or is_infinite(other):
+            return NotImplemented
+        # consistent with the division above
+        return self if self.__rfloordiv__(other) else other
+
     __div__ = __truediv__
     __rdiv__ = __rtruediv__
 

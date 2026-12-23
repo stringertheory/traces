@@ -73,11 +73,13 @@ class EventSeries(list):
 
     def append(self, value):
         """Add a single event, maintaining sorted order."""
-        bisect.insort(self, _check_ordered([value])[0])
+        _check_ordered([value])
+        super().insert(bisect.bisect_right(self, value), value)
 
     def extend(self, values):
         """Add multiple events, maintaining sorted order."""
-        self._replace([*self, *values])
+        added = _check_ordered(list(values))
+        super().__setitem__(slice(None), sorted([*self, *added]))
 
     def _replace(self, values):
         """Replace the contents, keeping them if the new ones are invalid."""
@@ -186,6 +188,7 @@ class EventSeries(list):
             >>> es.events_between(16, 20)  # No events in this range
             0
         """
+        _check_ordered([start, end])
         start_idx = self.bisect_left(start)
         end_idx = self.bisect_right(end)
         return max(0, end_idx - start_idx)

@@ -11,6 +11,7 @@ import datetime
 import itertools
 import numbers
 import operator
+import re
 import warnings
 from fractions import Fraction
 
@@ -32,36 +33,43 @@ def _as_duration(value, time):
     if isinstance(time, datetime.date):
         if not isinstance(value, datetime.timedelta):
             return datetime.timedelta(seconds=float(value))
-        return value
+        return utils.fine(value)
 
     value = utils.duration_to_number(value)
-    if (
-        isinstance(time, numbers.Integral)
-        and isinstance(value, float)
-        and value.is_integer()
-    ):
+    if isinstance(time, numbers.Integral) and isinstance(value, float):
         # adding a float to a large integer loses the last digits
-        return int(value)
+        if value.is_integer():
+            return int(value)
+        if abs(time) >= 2**50:
+            return Fraction(value)
     return value
 
 
+def _check_whole_days(time, *durations):
+    """If the times are dates, then less than a day can't be added."""
+    if type(time) is datetime.date and any(
+        duration % datetime.timedelta(days=1) for duration in durations
+    ):
+        msg = "durations must be whole days if the times are dates"
+        raise ValueError(msg)
+
+
 def _as_number(text):
-    """Convert to a number if possible."""
-    for number in (int, float):
-        try:
-            return number(text)
-        except ValueError:
-            continue
+    """Convert text that JSON uses for a number, leave any other."""
+    if re.fullmatch(r"-?[0-9]+", text):
+        return int(text)
+    if re.fullmatch(r"-?([0-9]+(\.[0-9]+)?([eE][+-]?[0-9]+)?|Infinity)", text):
+        return float(text)
     return text
 
 
-def _function_of_defaults(function, x, y):
+def _function_of_defaults(function, *defaults):
     """The default for the result of an operation. If the function doesn't
     work for the defaults, then the result isn't known.
 
     """
     try:
-        return function(x, y)
+        return function(*defaults)
     except Exception:
         return None
 
@@ -81,6 +89,7 @@ def _weighted_min(weighted):
 
 
 def _weighted_mean(weighted):
+    weighted = [(utils.plain(value), n) for value, n in weighted]
     total = sum(duration for _, duration in weighted)
     return sum(value * duration for value, duration in weighted) / total
 
@@ -141,6 +150,8 @@ class TimeSeries:
 
     @staticmethod
     def linear_interpolate(v0, v1, t):
+        if type(v0) not in (int, float) or type(v1) not in (int, float):
+            v0, v1 = utils.plain(v0), utils.plain(v1)
         return v0 + t * (v1 - v0)
 
     @staticmethod
@@ -215,6 +226,8 @@ class TimeSeries:
             >>> # Linear interpolation
             >>> ts.get(5, interpolate="linear")  # Returns 5
         """
+        if time != time:
+            utils.check_ordered(time)
         if interpolate == "previous":
             return self._get_previous(time)
         elif interpolate == "linear":
@@ -262,7 +275,7 @@ class TimeSeries:
         if (
             (len(self) == 0)
             or (not compact)
-            or (compact and self.get(time) != value)
+            or not utils.is_same(self.get(time), value)
         ):
             self._d[time] = value
 
@@ -286,8 +299,18 @@ class TimeSeries:
             return
 
         new = SortedDict(data)
+        value = self.default
+        if not self._d:
+            filtered = []
+            for t, new_value in new.items():
+                if not utils.is_same(new_value, value):
+                    filtered.append((t, new_value))
+                    value = new_value
+            self._d.update(filtered)
+            return
+
         times = self._d.keys()
-        index, value = 0, self.default
+        index = 0
         filtered = []
         for t, new_value in new.items():
             # find the value just before t, unless it's another new one
@@ -296,7 +319,7 @@ class TimeSeries:
                 if previous not in new:
                     value = self._d[previous]
                 index += 1
-            if new_value != value or t in self._d:
+            if t in self._d or not utils.is_same(new_value, value):
                 filtered.append((t, new_value))
             value = new_value
         self._d.update(filtered)
@@ -324,7 +347,7 @@ class TimeSeries:
             >>> ts = TimeSeries(data=[(1, 5), (3, 2), (5, 4), (6, 1)])
             >>> ts.set_interval(2, 6, 3)
             >>> ts
-            TimeSeries({1: 5, 2: 3, 6: 1})
+            TimeSeries(default=None, {1: 5, 2: 3, 6: 1})
 
         Note:
 
@@ -334,6 +357,7 @@ class TimeSeries:
             intermediate points to equal the value.
 
         """
+        utils.check_ordered(start, end)
         if start >= end:
             msg = f"start must be less than end, got start={start!r} and end={end!r}"
             raise ValueError(msg)
@@ -368,13 +392,13 @@ class TimeSeries:
           >>> ts = TimeSeries(data=[(1, 5), (2, 5), (5, 5), (6, 1)])
           >>> ts.compact()
           >>> ts
-          TimeSeries({1: 5, 6: 1})
+          TimeSeries(default=None, {1: 5, 6: 1})
 
         """
         previous_value = object()
         redundant = []
         for time, value in self:
-            if value == previous_value:
+            if utils.is_same(value, previous_value):
                 redundant.append(time)
             previous_value = value
         for time in redundant:
@@ -471,6 +495,7 @@ class TimeSeries:
             >>> ts.remove_points_from_interval(4, 7)
             >>> # Now ts contains only points at t=0 and t=10
         """
+        utils.check_ordered(start, end)
         if start is not None and end is not None and start >= end:
             msg = f"start can't be >= end ({start} >= {end})"
             raise ValueError(msg)
@@ -618,7 +643,11 @@ class TimeSeries:
             # set start point to the end of this interval for next
             # iteration
             interval_t0 = interval_t1
-            interval_value = self._d[interval_t0]
+            try:
+                interval_value = self._d[interval_t0]
+            except KeyError:
+                # deleted by whoever is iterating over this
+                interval_value = self[interval_t0]
 
         # yield the time, duration, and value of the final period
         if interval_t0 < end and value_function(
@@ -663,7 +692,6 @@ class TimeSeries:
         if sampling_period is None:
             return None
 
-        is_date = isinstance(start, datetime.date)
         sampling_period = _as_duration(sampling_period, start)
 
         if utils.duration_to_number(sampling_period) <= 0:
@@ -683,14 +711,7 @@ class TimeSeries:
             )
             raise ValueError(msg)
 
-        if (
-            is_date
-            and not isinstance(start, datetime.datetime)
-            and sampling_period % datetime.timedelta(days=1)
-        ):
-            msg = "sampling_period must be whole days if the times are dates"
-            raise ValueError(msg)
-
+        _check_whole_days(start, sampling_period)
         return sampling_period
 
     @staticmethod
@@ -701,12 +722,26 @@ class TimeSeries:
         """
         # multiply instead of adding up, because rounding errors would add
         # up too: ten steps of 0.1 have to get to 1.0
-        time = start
-        n_steps = 0
-        while time <= end:
+        if isinstance(start, datetime.date) and not isinstance(
+            sampling_period, datetime.timedelta
+        ):
+            # round to microseconds only after multiplying
+            times = (
+                start + _as_duration(n * sampling_period, start)
+                for n in itertools.count()
+            )
+        else:
+            step = _as_duration(sampling_period, start)
+            times = (start + n * step for n in itertools.count())
+
+        for time in times:
+            if time > end:
+                break
             yield time
-            n_steps += 1
-            time = start + n_steps * sampling_period
+
+        # 3 * 0.1 is a bit more than 0.3, but it's meant to be the end
+        if isinstance(time, float) and time - end < 1e-9 * sampling_period:
+            yield end
 
     def sample(
         self,
@@ -744,9 +779,7 @@ class TimeSeries:
         """
         start, end, mask = self._check_boundaries(start, end, mask=mask)
 
-        sampling_period = self._check_regularization(
-            start, end, sampling_period
-        )
+        self._check_regularization(start, end, sampling_period)
 
         return [
             (time, self.get(time, interpolate=interpolate))
@@ -802,9 +835,13 @@ class TimeSeries:
         # Convert all times to integers, which makes arithmetic faster.
         # Both need the same unit: it's not always nanoseconds.
         t0s, _, values = zip(*self.iterperiods(start, end), strict=True)
-        edges = idx.as_unit("ns").asi8.tolist()
         aware = getattr(idx, "tz", None) is not None
-        times = pd.to_datetime(list(t0s), utc=aware).as_unit("ns")
+        times = pd.to_datetime(list(t0s), utc=aware)
+        try:
+            edges, times = idx.as_unit("ns"), times.as_unit("ns")
+        except pd.errors.OutOfBoundsDatetime:
+            edges, times = idx.as_unit("us"), times.as_unit("us")
+        edges = edges.asi8.tolist()
         times = [*times.asi8.tolist(), edges[-1]]
 
         function = {
@@ -860,9 +897,7 @@ class TimeSeries:
         if window_size is None:
             window_size = sampling_period
 
-        sampling_period = self._check_regularization(
-            start, end, sampling_period
-        )
+        self._check_regularization(start, end, sampling_period)
 
         window = _as_duration(window_size, start)
         if placement == "center":
@@ -874,6 +909,7 @@ class TimeSeries:
                 before = Fraction(int(window), 2)
         else:
             before = 0 * window if placement == "left" else window
+        _check_whole_days(start, window, before)
 
         result = []
         for current_time in self._regular_times(start, end, sampling_period):
@@ -888,7 +924,7 @@ class TimeSeries:
                     mean = None
                 else:
                     raise
-            if isinstance(mean, Fraction) and isinstance(before, Fraction):
+            if isinstance(mean, Fraction):
                 mean = float(mean)
             result.append((current_time, mean))
 
@@ -970,10 +1006,13 @@ class TimeSeries:
 
         # use smaller if available
         if smaller:
+            if transform == "mean":
+                msg = "can't add up the means of smaller bins"
+                raise ValueError(msg)
             small_bins = sorted(smaller)
             bins = list(
                 utils.datetime_range(
-                    utils.datetime_floor(small_bins[0], unit, n_units),
+                    utils.floor_same_type(small_bins[0], unit, n_units),
                     small_bins[-1],
                     unit,
                     n_units=n_units,
@@ -985,12 +1024,17 @@ class TimeSeries:
             )
 
         start, end, mask = self._check_boundaries(start, end, mask=mask)
+        if end in (infinity.inf, -infinity.inf):
+            msg = "start and end must be finite"
+            raise ValueError(msg)
+        # the first and last bin can be partly outside of start and end
+        mask = mask & self._span_mask(start, end)
 
         function = getattr(self, transform)
         # the mean has no total to normalize by
         kwargs = {} if transform == "mean" else {"normalized": False}
 
-        first = utils.datetime_floor(start, unit=unit, n_units=n_units)
+        first = utils.floor_same_type(start, unit=unit, n_units=n_units)
         # one more after the last bin that starts before the end
         bins = list(utils.datetime_range(first, end, unit, n_units=n_units))
         bins.append(utils.datetime_shift(first, unit, len(bins) * n_units))
@@ -1091,10 +1135,10 @@ class TimeSeries:
         right_time, right_value = self._d.peekitem(right_index)
         # only use differences between times, because a time by itself can
         # be too large for a float
-        middle = ((t0 - left_time) + (t1 - left_time)) / 2
-        return self.linear_interpolate(
-            left_value, right_value, middle / (right_time - left_time)
+        share = ((t0 - left_time) + (t1 - left_time)) / (
+            2 * (right_time - left_time)
         )
+        return self.linear_interpolate(left_value, right_value, share)
 
     def n_points(
         self,
@@ -1241,16 +1285,20 @@ class TimeSeries:
         # If operation is not given then the default is the list
         # of defaults of all time series
         # If operation is given, then the default is the result of
-        # the operation over the list of all defaults
+        # the operation over the list of all defaults, or None if that's
+        # not possible
         default = [ts.default for ts in ts_list]
         if operation:
-            default = operation(default)
+            default = _function_of_defaults(operation, default)
 
-        result = cls(default=default)
+        data = {}
+        previous = None
         for t, merged in cls.iter_merge(ts_list):
             value = merged if operation is None else operation(merged)
-            result.set(t, value, compact=compact)
-        return result
+            if data and compact and utils.is_same(previous, value):
+                continue
+            data[t] = previous = value
+        return cls(data, default=default)
 
     @staticmethod
     def _flush_pending(pending, t, counts, result_data):
@@ -1389,6 +1437,7 @@ class TimeSeries:
                     value_transform(row[value_column]),
                 )
                 for row in reader
+                if row
             )
         return result
 
@@ -1623,6 +1672,7 @@ class TimeSeries:
 
             def function(x, y):
                 return not bool(x)
+
         else:
 
             def function(x, y):
@@ -1716,9 +1766,6 @@ class TimeSeries:
         works on an iterable of TimeSeries.
 
         """
-        # 0 + self = self
-        if isinstance(other, numbers.Number) and other == 0:
-            return self
         return self.sum(other)
 
     def __sub__(self, other):
@@ -1843,6 +1890,7 @@ class TimeSeries:
 
     def _check_span(self, start, end, allow_infinite=False):
         """Fill in the default for start and end, and check the order."""
+        utils.check_ordered(start, end)
         start = self._check_boundary(start, allow_infinite, "lower")
         end = self._check_boundary(end, allow_infinite, "upper")
 
@@ -1851,6 +1899,10 @@ class TimeSeries:
             raise ValueError(msg)
 
         return start, end
+
+    @staticmethod
+    def _span_mask(start, end):
+        return TimeSeries({start: True, end: False}, default=False)
 
     def _check_boundaries(self, start, end, mask=None):
         if mask is not None and mask.is_empty():
@@ -1863,11 +1915,8 @@ class TimeSeries:
 
         start, end = self._check_span(start, end)
 
-        start_end_mask = TimeSeries(default=False)
-        start_end_mask[start] = True
-        start_end_mask[end] = False
-
-        mask = start_end_mask if mask is None else mask & start_end_mask
+        span_mask = self._span_mask(start, end)
+        mask = span_mask if mask is None else mask & span_mask
 
         return start, end, mask
 
@@ -1971,8 +2020,8 @@ def hour_of_day(start, end, hour):
     for day_start in utils.datetime_range(
         floored, end, "days", inclusive_end=True
     ):
-        interval_start = day_start + datetime.timedelta(hours=hour)
-        interval_end = interval_start + datetime.timedelta(hours=1)
+        interval_start = utils.wall_time(day_start, hour)
+        interval_end = utils.wall_time(day_start, hour + 1)
         domain[interval_start] = True
         domain[interval_end] = False
 
@@ -1986,9 +2035,9 @@ def day_of_week(start, end, weekday):
     number = utils.weekday_number(weekday)
 
     # start should be date, or if datetime, will use date of datetime
-    floored = utils.datetime_floor(start)
+    floored = utils.floor_same_type(start, "days")
 
-    next_week = floored + datetime.timedelta(days=7)
+    next_week = utils.datetime_shift(floored, "days", 7)
     for day in utils.datetime_range(floored, next_week, "days"):
         if day.weekday() == number:
             first_day = day
@@ -1999,7 +2048,7 @@ def day_of_week(start, end, weekday):
         first_day, end, "weeks", inclusive_end=True
     ):
         interval_start = week_start
-        interval_end = interval_start + datetime.timedelta(days=1)
+        interval_end = utils.datetime_shift(interval_start, "days", 1)
         domain[interval_start] = True
         domain[interval_end] = False
 
