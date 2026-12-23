@@ -40,10 +40,33 @@ get that instead:
 
     >>> cart = traces.TimeSeries(default=set())
     >>> cart[-1]
-    set([])
+    set()
 
 In this case, it might also make sense to add the t=0 point as a
 measurement with :code:`cart[0] = set()`.
+
+A time series has a value at *all* times, and the default is its value
+from the beginning of time until the first measurement. Think of it as
+measured at minus infinity, although it isn't counted as a
+measurement. That's why two time series with different defaults aren't
+equal, and why an operation applies to the defaults too:
+
+.. code:: python
+
+    >>> a = traces.TimeSeries({1: 10, 5: 20}, default=0)
+    >>> b = traces.TimeSeries({1: 10, 5: 20}, default=3)
+    >>> a == b
+    False
+    >>> a.equals(b, start=1)
+    True
+    >>> (a - b)[0]
+    -3
+
+A constant is shorthand for a time series that only has a default, so
+:code:`a + 1` has the same values as :code:`a +
+traces.TimeSeries(default=1)`. A value of `None` means "not known",
+and so does the result of doing arithmetic with it. :doc:`semantics`
+has all of the rules.
 
 Visualizing Time Series
 ++++++++++++++++++++++

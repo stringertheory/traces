@@ -18,9 +18,10 @@ def ignorant(func):
 def strict(func):
     @wraps(func)
     def wrapper(iterable, *args, **kwargs):
-        if None in iterable:
+        # look at a list, because checking would use up an iterator
+        values = list(iterable)
+        if any(_is_none(value) for value in values):
             return None
-        else:
-            return func(iterable, *args, **kwargs)
+        return func(values, *args, **kwargs)
 
     return wrapper

@@ -33,21 +33,38 @@ SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 """
 
-from functools import total_ordering
+import datetime
+import numbers
 
 
-@total_ordering
+def _is_nan(value):
+    return bool(value != value)
+
+
+def _is_refused(value):
+    """Whether arithmetic with infinity has no result: for NaN, and for
+    anything that isn't a number, time or duration.
+
+    """
+    supported = numbers.Number, Infinity, datetime.date, datetime.timedelta
+    return not isinstance(value, supported) or _is_nan(value)
+
+
+def _from_float(value):
+    """Turn a float into an Infinity if it's infinite. Refuse NaN."""
+    if _is_nan(value):
+        return NotImplemented
+    if value in (float("inf"), float("-inf")):
+        return Infinity(value > 0)
+    return value
+
+
 class Infinity:
     def __init__(self, positive=True):
         self.positive = positive
 
     def __neg__(self):
         return Infinity(not self.positive)
-
-    def __gt__(self, other):
-        if self == other:
-            return False
-        return self.positive
 
     def __eq__(self, other):
         return (
@@ -62,6 +79,18 @@ class Infinity:
     def __ne__(self, other):
         return not (self == other)
 
+    def __gt__(self, other):
+        return self.positive and self != other and not _is_nan(other)
+
+    def __ge__(self, other):
+        return (self.positive or self == other) and not _is_nan(other)
+
+    def __lt__(self, other):
+        return not self.positive and self != other and not _is_nan(other)
+
+    def __le__(self, other):
+        return (not self.positive or self == other) and not _is_nan(other)
+
     def __bool__(self):
         return True
 
@@ -75,20 +104,21 @@ class Infinity:
         return float(str(self))
 
     def __add__(self, other):
-        if is_infinite(other) and other != self:
+        if _is_refused(other) or other == -self:
             return NotImplemented
         return self
 
-    def __radd__(self, other):
-        return self
+    __radd__ = __add__
 
     def __sub__(self, other):
-        if is_infinite(other) and other == self:
+        if _is_refused(other) or other == self:
             return NotImplemented
         return self
 
     def __rsub__(self, other):
-        return self
+        if _is_refused(other) or other == self:
+            return NotImplemented
+        return -self
 
     def timetuple(self):
         return ()
@@ -99,52 +129,60 @@ class Infinity:
     def __pos__(self):
         return self
 
-    def __div__(self, other):
-        if is_infinite(other):
+    def __truediv__(self, other):
+        if _is_refused(other) or is_infinite(other):
             return NotImplemented
+        if other == 0:
+            msg = "division by zero"
+            raise ZeroDivisionError(msg)
+        return Infinity(self.positive == (other > 0))
 
-        return Infinity(
-            other > 0 and self.positive or other < 0 and not self.positive
-        )
+    # a finite step never reaches the end, so rounding down changes nothing
+    __floordiv__ = __truediv__
 
-    def __rdiv__(self, other):
+    def __rtruediv__(self, other):
+        if _is_refused(other) or is_infinite(other):
+            return NotImplemented
         return 0
+
+    def __rfloordiv__(self, other):
+        if _is_refused(other) or is_infinite(other):
+            return NotImplemented
+        # a quotient just below zero rounds down to -1
+        return 0 if other == 0 or self.positive == (other > 0) else -1
+
+    def __rmod__(self, other):
+        if _is_refused(other) or is_infinite(other):
+            return NotImplemented
+        # consistent with the division above
+        return self if self.__rfloordiv__(other) else other
+
+    __div__ = __truediv__
+    __rdiv__ = __rtruediv__
 
     def __repr__(self):
         return str(self)
 
-    __truediv__ = __div__
-    __rtruediv__ = __rdiv__
-    __floordiv__ = __div__
-    __rfloordiv__ = __rdiv__
-
     def __mul__(self, other):
-        if other == 0:
+        if _is_refused(other) or other == 0:
             return NotImplemented
-        return Infinity(
-            other > 0 and self.positive or other < 0 and not self.positive
-        )
+        return Infinity(self.positive == (other > 0))
 
     __rmul__ = __mul__
 
     def __pow__(self, other):
-        if other == 0:
+        if _is_refused(other):
             return NotImplemented
-        elif other == -self:
-            return -0.0 if not self.positive else 0.0
-        else:
-            return Infinity()
+        return _from_float(float(self) ** float(other))
 
     def __rpow__(self, other):
-        if other in (1, -1):
+        if _is_refused(other):
             return NotImplemented
-        elif other == -self:
-            return -0.0 if not self.positive else 0.0
-        else:
-            return Infinity()
+        return _from_float(float(other) ** float(self))
 
     def __hash__(self):
-        return (self.__class__, self.positive).__hash__()
+        # equal objects need equal hashes, and inf == float("inf")
+        return hash(float(self))
 
 
 inf = Infinity()

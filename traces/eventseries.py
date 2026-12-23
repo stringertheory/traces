@@ -12,6 +12,15 @@ from . import utils
 from .timeseries import TimeSeries
 
 
+def _check_ordered(values):
+    """Refuse NaN and NaT: they have no place in a sorted list."""
+    for value in values:
+        if value != value:
+            msg = f"{value!r} can't be ordered, so it can't be an event time"
+            raise ValueError(msg)
+    return values
+
+
 class EventSeries(list):
     """A sorted collection of event times.
 
@@ -58,18 +67,57 @@ class EventSeries(list):
             data (iterable, optional): An optional iterable of time points.
         """
         if data is not None:
-            super().__init__(sorted(data))
+            super().__init__(sorted(_check_ordered(list(data))))
         else:
             super().__init__()
 
     def append(self, value):
         """Add a single event, maintaining sorted order."""
-        bisect.insort(self, value)
+        _check_ordered([value])
+        super().insert(bisect.bisect_right(self, value), value)
 
     def extend(self, values):
         """Add multiple events, maintaining sorted order."""
-        super().extend(values)
-        self.sort()
+        added = _check_ordered(list(values))
+        super().__setitem__(slice(None), sorted([*self, *added]))
+
+    def _replace(self, values):
+        """Replace the contents, keeping them if the new ones are invalid."""
+        super().__setitem__(slice(None), sorted(_check_ordered(values)))
+
+    def insert(self, index, value):
+        """Add a single event. The index is ignored, because the events
+        always stay in order.
+
+        """
+        self.append(value)
+
+    def reverse(self):
+        """Not allowed, because the events always stay in order."""
+        msg = "an EventSeries is always in order, use reversed() instead"
+        raise TypeError(msg)
+
+    def sort(self, *, key=None, reverse=False):
+        """Does nothing, because the events are always in order."""
+        if key is not None or reverse:
+            msg = "an EventSeries is always in order, use sorted() instead"
+            raise TypeError(msg)
+
+    def __setitem__(self, index, value):
+        """Replace events, maintaining sorted order."""
+        values = list(self)
+        values[index] = value
+        self._replace(values)
+
+    def __iadd__(self, values):
+        """Add multiple events, maintaining sorted order."""
+        self.extend(values)
+        return self
+
+    def __imul__(self, n):
+        """Repeat every event n times, maintaining sorted order."""
+        self._replace(list(self) * n)
+        return self
 
     def bisect_left(self, value):
         """Return the leftmost index where value can be inserted."""
@@ -140,9 +188,10 @@ class EventSeries(list):
             >>> es.events_between(16, 20)  # No events in this range
             0
         """
+        _check_ordered([start, end])
         start_idx = self.bisect_left(start)
         end_idx = self.bisect_right(end)
-        return end_idx - start_idx
+        return max(0, end_idx - start_idx)
 
     def iter_interevent_times(self):
         """Iterate through the time intervals between consecutive events.
@@ -171,7 +220,7 @@ class EventSeries(list):
             timedelta(minutes=15)
         """
         for t0, t1 in utils.pairwise(self):
-            yield t1 - t0
+            yield utils.real_time(t1) - utils.real_time(t0)
 
     @staticmethod
     def count_active(es_open, es_closed):
