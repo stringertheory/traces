@@ -166,6 +166,7 @@ More info
 
    examples
    api_reference
+   semantics
    sorted_dict
    merge_strategies
 
