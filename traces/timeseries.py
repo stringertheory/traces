@@ -767,7 +767,11 @@ class TimeSeries:
             msg = "start and end must be finite"
             raise ValueError(msg)
 
-        if sampling_period > duration:
+        # as in _regular_times, allow for rounding
+        if sampling_period > duration and not (
+            isinstance(duration, float)
+            and sampling_period - duration < 1e-9 * sampling_period
+        ):
             msg = (
                 "sampling_period "
                 "is greater than the duration between "
@@ -932,6 +936,23 @@ class TimeSeries:
             msg = "sample_interval need pandas to be installed"
             raise ImportError(msg) from error
 
+        if type(next(iter(self._d), None)) is datetime.date:
+            # pandas can't compare those with its own times
+            midnight = datetime.time()
+            return TimeSeries(
+                (
+                    (datetime.datetime.combine(time, midnight), value)
+                    for time, value in self.items()
+                ),
+                default=self.default,
+            ).sample_interval(
+                sampling_period,
+                start and pd.Timestamp(start),
+                end and pd.Timestamp(end),
+                idx,
+                operation,
+            )
+
         if idx is None:
             zone = self._time_zone(start)
             start, end = self._in_real_time()._check_span(
@@ -1046,7 +1067,7 @@ class TimeSeries:
         result = []
         for current_time in self._regular_times(start, end, sampling_period):
             window_start = _minus(current_time, before)
-            window_end = _minus(window_start, -window)
+            window_end = _minus(current_time, before - window)
 
             # calculate mean over window and add (t, v) tuple to list
             try:
@@ -1160,9 +1181,11 @@ class TimeSeries:
         ts = self._in_real_time()
         zone = self._time_zone(start, mask, end)
         start, end, mask = ts._check_boundaries(start, end, mask=mask)
-        if end in (infinity.inf, -infinity.inf):
+        if infinity.is_infinite(start) or infinity.is_infinite(end):
             msg = "start and end must be finite"
             raise ValueError(msg)
+        if start == end:
+            return SortedDict()
         # the first and last bin can be partly outside of start and end
         mask = mask & self._span_mask(start, end)
 
@@ -2232,6 +2255,10 @@ def _slice_in_real_time(domain, start, end):
 
 
 def hour_of_day(start, end, hour):
+    if type(end) is datetime.date:
+        msg = "dates have no hours, use datetimes instead"
+        raise ValueError(msg)
+
     # start should be date, or if datetime, will use date of datetime
     floored = utils.datetime_floor(start)
 

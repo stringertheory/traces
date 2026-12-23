@@ -103,6 +103,9 @@ def time_midpoint(t0, t1):
     if real_time(t0) is not t0:
         middle = time_midpoint(real_time(t0), real_time(t1))
         return to_zone(middle, t0.tzinfo)
+    if type(t0) is datetime.date and duration.days % 2:
+        msg = f"there is no date in the middle of {t0} and {t1}"
+        raise ValueError(msg)
     midpoint = t0 + fine(duration) / 2
     if isinstance(duration, numbers.Integral):
         # a float can't hold the middle of large integers, e.g. epoch

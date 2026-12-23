@@ -1,7 +1,9 @@
 """Compare Histogram with a plain list of (value, count)."""
 
+import copy
 import datetime
 import math
+import pickle
 from fractions import Fraction
 
 import numpy as np
@@ -706,3 +708,15 @@ def test_only_numbers_have_a_mean(values):
     else:
         rows = [(v, 1) for v in values]
         assert close(histogram.mean(), weighted_mean(rows), 1)
+
+
+@given(histograms(numbers(none=True)))
+def test_pickle(pair):
+    """A copy has the same counts, also for NaN."""
+    histogram, _ = pair
+    for copied in (
+        pickle.loads(pickle.dumps(histogram)),  # noqa: S301
+        copy.deepcopy(histogram),
+    ):
+        assert len(copied) == len(histogram)
+        assert all(copied[key] == n for key, n in histogram.items())

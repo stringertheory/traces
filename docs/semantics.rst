@@ -97,6 +97,8 @@ Distribution, mean and sampling
 * ``moving_average(period, window)`` is the ``mean`` of the window
   ``[t - w/2, t + w/2)`` (``"center"``), ``[t, t + w)`` (``"left"``) or
   ``[t - w, t)`` (``"right"``) at the same times ``t`` as ``sample``.
+* Dates count as midnight in ``sample_interval`` with an index, and
+  ``distribution_by_hour_of_day`` raises ``ValueError`` for them.
 * ``sample_interval`` gives, for every pair of neighbouring index times,
   the time-weighted mean, the largest or the smallest value the series
   *takes* in ``[t_i, t_i+1)``. ``None`` is left out as in ``mean``; an

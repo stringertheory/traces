@@ -5,7 +5,7 @@ import numbers
 from fractions import Fraction
 
 from .sorted_dict import SortedDict
-from .utils import fine, plain
+from .utils import fine, pairwise, plain
 
 
 class UnorderableElements(TypeError):
@@ -77,6 +77,12 @@ class Histogram:
             return
         self._d = dict(self._d.items())
 
+    def __setstate__(self, state):
+        self.__dict__.update(state)
+        if isinstance(self._d, dict):
+            # NaN is another object after pickling
+            self._d = {_one_nan(key): n for key, n in self._d.items()}
+
     def __repr__(self):
         items = ", ".join(f"{k!r}: {v!r}" for k, v in self.items())
         return f"{type(self).__name__}({{{items}}})"
@@ -99,6 +105,9 @@ class Histogram:
         if _is_nan(key):
             # NaN has no place in a sorted list
             key = _one_nan(key)
+            self._use_unsorted()
+        elif isinstance(key, frozenset):
+            # neither has a set: of two sets, both can be not smaller
             self._use_unsorted()
 
         try:
@@ -239,6 +248,9 @@ class Histogram:
             except TypeError as error:
                 msg = f"can't put the values in order: {error}"
                 raise UnorderableElements(msg) from error
+            if any(not low <= high for (low, _), (high, _) in pairwise(items)):
+                msg = "can't put the values in order"
+                raise UnorderableElements(msg)
         return items
 
     def max(self, include_zero=False):

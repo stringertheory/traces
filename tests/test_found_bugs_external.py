@@ -2,7 +2,7 @@
 
 import copy
 import warnings
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 from zoneinfo import ZoneInfo
 
 import matplotlib
@@ -187,3 +187,10 @@ def test_merge_and_compare_unusual_values(value):
     same = TimeSeries({0: value, 1: copy.copy(value)})
     assert a == same
     assert a != TimeSeries({0: value, 1: 5})
+
+
+def test_sample_interval_of_dates_with_an_index():
+    ts = TimeSeries({date(2024, 1, 1): 5, date(2024, 1, 3): 2})
+    index = pd.date_range("2024-01-01", periods=5, freq="12h")
+    assert ts.sample_interval(idx=index).tolist() == [5, 5, 5, 5]
+    assert ts.sample_interval(86400).tolist() == [5, 5]

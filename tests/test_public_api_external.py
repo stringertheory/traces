@@ -61,6 +61,7 @@ COVERED = {
     "histogram.Histogram.__len__": "histogram::test_container_is_like_a_dict",
     "histogram.Histogram.__ne__": "histogram::test_equality",
     "histogram.Histogram.__repr__": "histogram::test_repr",
+    "histogram.Histogram.__setstate__": "histogram::test_pickle",
     "histogram.Histogram.__setitem__": "histogram::test_setting_counts",
     "histogram.Histogram.add": "histogram::test_add",
     "histogram.Histogram.from_dict": "histogram::test_container_is_like_a_dict",
