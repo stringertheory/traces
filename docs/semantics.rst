@@ -33,9 +33,13 @@ Two measurements never share a time; the last one written wins.
 
 * **Times** can be anything totally ordered. Calculations that need
   durations also need subtraction: int, float, ``Fraction``, ``datetime``
-  (naive or aware) and pandas ``Timestamp`` all work. ``NaN`` and ``NaT``
-  are not ordered, so using one as a time raises ``ValueError``, also when
-  looking up a value. ``date`` works too, as long as everything added to it
+  (naive or aware) and pandas ``Timestamp`` all work. A value that can't
+  be compared with itself can't be ordered, so using one as a time raises,
+  also when looking up a value: ``None``, complex numbers and ``pd.NA``
+  raise ``TypeError``, and ``NaN`` and ``NaT`` (for which ``t <= t`` is
+  false) raise ``ValueError``. So do sets (``TypeError``), which are only
+  partly ordered. As ``start`` or ``end``, ``None`` means no limit.
+  ``date`` works too, as long as everything added to it
   is a whole number of days (otherwise ``ValueError``).
 * **Values** can be anything.
 * **Durations** are real elapsed time, for every kind of time zone. A day

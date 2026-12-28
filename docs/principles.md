@@ -230,7 +230,7 @@ These raise in the same way:
 - a reduction over time where the value is unknown (principle 6)
 - a reduction with no range, where there's no answer over all time
   (principle 4)
-- `NaN` or `NaT` used as a time
+- a time that can't be put in order, like `None`, `NaN` or `NaT`
 - data that can't be read as a series, like a whole pandas `DataFrame`
 
 ## 6. `UNKNOWN` is the only special value
@@ -350,8 +350,12 @@ They do what Python does with them:
 - Where traces asks whether two values are the same (`==`, `equals`,
   `eq`, `compact`, `replace`), `NaN` matches `NaN`. Two measurements of
   `NaN` say the same thing, even though `nan == nan` is `False`.
-- `NaN` can't be a time, because it's neither before nor after any
-  other time.
+- `None` and `NaN` can't be times. Times have to be put in order, and a value
+  that can be ordered can be compared with itself: `None <= None`
+  raises, and `nan <= nan` is `False`. The same goes for `NaT`, complex
+  numbers and anything else that can't be compared with itself, and
+  for sets, which are only partly ordered. That also keeps `None` free
+  for its job in `start` and `end`, where it means no limit.
 
 ### Data that marks unknown values its own way
 
@@ -496,3 +500,4 @@ unreleased work in pull request #298:
   `all`, `any`, `is_known`, `unknown_intervals`, `measured_span`,
   `shift` and `replace` are new.
 - `a == b` counts `NaN` as the same as `NaN`.
+- `None`, complex numbers and sets can't be times.

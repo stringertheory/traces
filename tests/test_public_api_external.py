@@ -255,6 +255,7 @@ COVERED = {
     # utils
     "utils.bin_edges": "time::test_bin",
     "utils.check_ordered": "misc::test_check_ordered",
+    "utils.check_time": "misc::test_check_ordered",
     "utils.convert_args_to_list": "misc::test_convert_args_to_list",
     "utils.datetime_floor": "time::test_datetime_floor",
     "utils.datetime_range": "time::test_datetime_range",

@@ -28,12 +28,54 @@ def fine(duration):
     return duration
 
 
+def _order_error(time):
+    """The error for a value that can't be a time, because it can't be put
+    in order with others like it, or None if it can be.
+
+    A value that can be ordered can be compared with itself, so this
+    refuses None, complex numbers and dicts (the comparison raises:
+    TypeError) and NaN and NaT (it's False: ValueError). Sets compare
+    with themselves, but only partly: of two sets, neither need be the
+    smaller.
+
+    """
+    if isinstance(time, set | frozenset):
+        error = TypeError
+        reason = "sets are only partly ordered, so they can't be sorted"
+    else:
+        try:
+            if time <= time:
+                return None
+        except (TypeError, ValueError):
+            error = TypeError
+            reason = (
+                "it can't be compared with itself, so it can't be before or "
+                "after any other time"
+            )
+        else:
+            error = ValueError
+            reason = "it isn't before or after any time, not even itself"
+    msg = f"{time!r} can't be a time: {reason}."
+    if time is None:
+        msg += " (As start or end, None means no limit.)"
+    return error(msg)
+
+
+def check_time(time):
+    """Refuse a value that can't be a time, with an error that says why."""
+    error = _order_error(time)
+    if error is not None:
+        raise error
+
+
 def check_ordered(*times):
-    """Refuse NaN and NaT, which are not before or after any time."""
+    """Refuse start and end times that can't be times. None is allowed,
+    because it means no limit.
+
+    """
     for time in times:
-        if time != time:
-            msg = f"{time!r} can't be ordered, so it can't be used as a time"
-            raise ValueError(msg)
+        if time is not None:
+            check_time(time)
 
 
 def _none_error(error, values):

@@ -57,8 +57,10 @@ reasons are in `docs/principles.md`.
 - Durations are real elapsed time for datetimes with a `ZoneInfo`: a day on which
   the clocks change counts 23 or 25 hours.
 - `bin()` keeps the last bin if the data ends in the middle of it.
-- `NaN` and `NaT` raise a `ValueError` when used as a time (#230), and a
-  `DataFrame` as data raises a `TypeError` with an explanation (#123).
+- A time that can't be put in order raises when it's used, with a message
+  that says why: `NaN` and `NaT` a `ValueError` (#230), and `None`, complex
+  numbers, `pd.NA` and sets a `TypeError`. A `DataFrame` as data raises a
+  `TypeError` with an explanation (#123).
 - An `EventSeries` stays sorted with `+=`, `*=`, `insert` and item assignment.
 - `from_json` turns object keys that are numbers into numbers. A key like
   `"20200101"` used to become a date.

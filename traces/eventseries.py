@@ -13,11 +13,9 @@ from .timeseries import TimeSeries
 
 
 def _check_ordered(values):
-    """Refuse NaN and NaT: they have no place in a sorted list."""
+    """Refuse values that can't be times: see `utils.check_time`."""
     for value in values:
-        if value != value:
-            msg = f"{value!r} can't be ordered, so it can't be an event time"
-            raise ValueError(msg)
+        utils.check_time(value)
     return values
 
 

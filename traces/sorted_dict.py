@@ -8,6 +8,8 @@ but is a little faster for read operations on TimeSeries.
 import bisect
 import operator
 
+from .utils import check_time
+
 
 def _as_dict(data):
     """Turn a mapping or an iterable of pairs into a plain dict."""
@@ -24,25 +26,27 @@ def _as_dict(data):
     return dict(data)
 
 
-def _raise_unordered(key):
-    msg = f"{key!r} can't be ordered, so it can't be used as a key"
-    raise ValueError(msg)
-
-
 def _check_ordered(keys):
-    """Refuse NaN and NaT, the only common keys not equal to themselves."""
-    if type(next(iter(keys), None)) in (int, float):
+    """Refuse keys that can't be put in order: see `utils.check_time`."""
+    first = next(iter(keys), None)
+    if type(first) in (int, float):
         try:
             # NaN spreads to the sum, which is the fastest way to find it
             total = sum(keys)
-            if total == total:
+            if total == total and not isinstance(total, complex):
                 return
         except Exception:  # noqa: S110
             # not all numbers, or too large to add up
             pass
 
-    if not all(map(operator.eq, keys, keys)):
-        _raise_unordered(next(k for k in keys if k != k))
+    if not isinstance(first, frozenset):
+        try:
+            if all(map(operator.le, keys, keys)):
+                return
+        except (TypeError, ValueError):
+            pass
+    for key in keys:
+        check_time(key)
 
 
 class SortedDict:
@@ -91,8 +95,7 @@ class SortedDict:
 
     def __setitem__(self, key, value):
         if key not in self._dict:
-            if key != key:
-                _raise_unordered(key)
+            check_time(key)
             bisect.insort(self._keys, key)
         self._dict[key] = value
 

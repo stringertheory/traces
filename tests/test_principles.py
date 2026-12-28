@@ -164,6 +164,21 @@ def test_5_no_obvious_answer_raises():
         bool(ts)
     assert not ts.is_empty()
     assert TimeSeries(default=1).is_empty()
+    # a time has to be something that can be put in order
+    for time in (None, math.nan, 1j, frozenset({1})):
+        for call in (
+            lambda time=time: TimeSeries({time: 1}),
+            lambda time=time: ts.set(time, 1),
+            lambda time=time: ts[time],
+            lambda time=time: time in ts,
+            lambda time=time: EventSeries([time]),
+        ):
+            with pytest.raises((TypeError, ValueError), match="can't be"):
+                call()
+    with pytest.raises(TypeError, match="None means no limit"):
+        TimeSeries({None: 1}, default=0)
+    # but as a start or end, None means no limit
+    assert ts.unknown_intervals(None, 1) == [(-float("inf"), 0)]
 
 
 def test_6_unknown_is_the_only_special_value():

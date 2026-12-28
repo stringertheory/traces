@@ -21,6 +21,9 @@ from .unknown import UNKNOWN
 
 NotGiven = object()
 
+# types whose values can always be put in order, so a lookup needn't check
+_ORDERED_TIMES = frozenset({int, datetime.datetime})
+
 UNKNOWN_OPTIONS = ("raise", "exclude", "propagate")
 
 
@@ -334,8 +337,8 @@ class TimeSeries:
 
     def __contains__(self, time):
         """`time in ts`: whether there is a measurement at `time`."""
-        if time != time:
-            utils.check_ordered(time)
+        if type(time) not in _ORDERED_TIMES:
+            utils.check_time(time)
         return time in self._d
 
     def __bool__(self):
@@ -490,8 +493,8 @@ class TimeSeries:
             >>> ts.get(-1)  # before the first measurement: the default
             UNKNOWN
         """
-        if time != time:
-            utils.check_ordered(time)
+        if type(time) not in _ORDERED_TIMES:
+            utils.check_time(time)
         if interpolate == "previous":
             return self._get_previous(time)
         elif interpolate == "linear":

@@ -22,6 +22,7 @@ from traces import UNKNOWN, TimeSeries  # noqa: E402
 from traces.plot import plot  # noqa: E402
 from traces.utils import (  # noqa: E402
     check_ordered,
+    check_time,
     convert_args_to_list,
     fine,
     floor_same_type,
@@ -125,12 +126,25 @@ def test_fine_with_centuries(years):
 
 @given(axes().flatmap(lambda a: st.lists(ticks().map(a.time))), st.data())
 def test_check_ordered(times, data):
-    """NaN and NaT are refused as a time, and nothing else."""
-    check_ordered(*times)
-    bad = data.draw(st.sampled_from([NAN, np.float32("nan"), pd.NaT]))
+    """A value that can't be put in order, because it can't be compared
+    with itself or is a set, is refused as a time, and nothing else. As a
+    start or end, None means no limit.
+    """
+    check_ordered(*times, None)
+    for time in times:
+        check_time(time)
+    bad = data.draw(
+        st.sampled_from([
+            NAN, np.float32("nan"), pd.NaT, np.datetime64("NaT"), pd.NA,
+            1j, frozenset({1}), {}, object(),
+        ])
+    )  # fmt: skip
     index = data.draw(st.integers(0, len(times)))
-    with pytest.raises(ValueError):
+    with pytest.raises((TypeError, ValueError), match="can't be a time"):
         check_ordered(*times[:index], bad, *times[index:])
+    for refused in (bad, None):
+        with pytest.raises((TypeError, ValueError), match="can't be a time"):
+            check_time(refused)
 
 
 @given(
