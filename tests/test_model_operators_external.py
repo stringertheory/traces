@@ -310,6 +310,29 @@ def test_eq_and_ne(data, tolerance, compact):
 
 
 @given(st.data(), st.booleans())
+def test_replace(data, compact):
+    """`a.replace(old, new)` has `new` at each time the value is the same
+    as `old`, the default included, where NaN is the same as NaN. It can
+    replace UNKNOWN, and replace a value with UNKNOWN.
+    """
+    axis = data.draw(ANY_AXIS)
+    values = st.sampled_from([None, 0, 1, float("nan")]) | NUMBER_OR_UNKNOWN
+    a, model = data.draw(pairs(axis, values))
+    old, new = data.draw(values), data.draw(values)
+
+    def replace(value):
+        return new if same_value(value, old) else value
+
+    assert_operation(
+        lambda: a.replace(old, new, compact=compact),
+        replace,
+        [model],
+        axis,
+        compact,
+    )
+
+
+@given(st.data(), st.booleans())
 def test_threshold(data, inclusive):
     """`threshold` is another name for `>` or `>=`."""
     axis = data.draw(ANY_AXIS)

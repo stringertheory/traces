@@ -4,6 +4,7 @@ The property tests compare everything with a reference model. These are
 the decisions themselves, small enough to read as examples.
 """
 
+import math
 import operator
 import pickle
 from datetime import datetime, timedelta, timezone
@@ -170,10 +171,31 @@ def test_6_unknown_is_the_only_special_value():
     assert office[2018] is UNKNOWN
     assert office[2025] is None
     assert office.default is UNKNOWN
-    # None is an ordinary value
-    with pytest.raises(TypeError):
-        TimeSeries({0: None}) + 1
+    # None is an ordinary value, and the error says how to mean unknown
+    readings = TimeSeries({0: 1, 5: None, 8: 2})
+    for call in (
+        lambda: readings + 1,
+        lambda: readings < 1,
+        lambda: readings.mean(0, 10),
+        lambda: TimeSeries.merge([readings, readings], operation=sum),
+    ):
+        with pytest.raises(TypeError, match=r"ts\.replace\(None, traces"):
+            call()
+    with pytest.raises(TypeError) as error:
+        TimeSeries({0: "a"}) + 1
+    assert "replace" not in str(error.value)
+    unknown = readings.replace(None, UNKNOWN)
+    assert unknown == TimeSeries({0: 1, 5: UNKNOWN, 8: 2})
+    assert unknown.mean(0, 10, unknown="exclude") == pytest.approx(9 / 7)
+    assert unknown.replace(UNKNOWN, 0) == TimeSeries(
+        {0: 1, 5: 0, 8: 2}, default=0
+    )
     assert TimeSeries({0: None}).to_bool()[0] is False
+    # so is NaN, and it's the same as NaN
+    nan = TimeSeries({0: 1, 5: math.nan})
+    assert math.isnan(nan.mean(0, 10))
+    assert nan == TimeSeries({0: 1, 5: float("nan")})
+    assert nan.replace(math.nan, UNKNOWN) == TimeSeries({0: 1, 5: UNKNOWN})
     assert TimeSeries({0: None, 1: 2}).is_not_none() == TimeSeries(
         {
             0: False,

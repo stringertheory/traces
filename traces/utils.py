@@ -36,6 +36,24 @@ def check_ordered(*times):
             raise ValueError(msg)
 
 
+def _none_error(error, values):
+    """If one of `values` is None, a TypeError like `error` with a note
+    on what None means in traces and how to say "not known" instead.
+    Otherwise None, so that `error` stays as it is.
+
+    """
+    if _NONE_NOTE in str(error) or not any(v is None for v in values):
+        return None
+    return type(error)(f"{error}\n{_NONE_NOTE}")
+
+
+_NONE_NOTE = (
+    "  traces treats None as an ordinary value, not as unknown.\n"
+    "  If None means the value isn't known, replace it first:  "
+    "ts.replace(None, traces.UNKNOWN)"
+)
+
+
 _PLAIN_TYPES = frozenset({int, float, bool, str, type(None)})
 
 

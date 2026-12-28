@@ -28,7 +28,7 @@ from hypothesis.stateful import (
 from traces import UNKNOWN, TimeSeries
 from traces.sorted_dict import SortedDict
 
-from .reference_model import Model, equals
+from .reference_model import Model, equals, same_value
 from .strategies_external import (
     ALL_AXES,
     NAN,
@@ -476,7 +476,10 @@ def test_equality(data):
     from `start` up to `end`, whatever the measurements are.
     """
     axis = data.draw(ANY_AXIS)
-    values = st.sampled_from([0, 1, None])
+    # NaN is the same as NaN, also when it's another NaN object
+    values = st.sampled_from([0, 1, None, UNKNOWN]) | st.builds(
+        float, st.just("nan")
+    )
     size = {"max_size": 4, "high": 4}
     a, model_a = data.draw(pairs(axis, values, **size))
     b, model_b = data.draw(pairs(axis, values, **size))
@@ -491,7 +494,14 @@ def test_equality(data):
             model_b.set(time, value)
 
     expected = (
-        model_a.points == model_b.points and model_a.default == model_b.default
+        len(model_a.points) == len(model_b.points)
+        and same_value(model_a.default, model_b.default)
+        and all(
+            t0 == t1 and same_value(v0, v1)
+            for (t0, v0), (t1, v1) in zip(
+                model_a.points, model_b.points, strict=True
+            )
+        )
     )
     assert (a == b) is (b == a) is expected
     assert (a != b) is (b != a) is not expected

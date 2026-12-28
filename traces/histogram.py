@@ -1,4 +1,5 @@
 import bisect
+import functools
 import itertools
 import math
 import numbers
@@ -6,7 +7,7 @@ from fractions import Fraction
 
 from .sorted_dict import SortedDict
 from .unknown import UNKNOWN
-from .utils import fine, pairwise, plain
+from .utils import _none_error, fine, pairwise, plain
 
 
 class UnorderableElements(TypeError):
@@ -30,6 +31,25 @@ def _one_nan(key):
     if isinstance(key, numbers.Real) and _is_nan(key):
         return math.nan
     return key
+
+
+def _explain_none(method):
+    """The same method, with a note on None if it fails because None is
+    one of the values.
+
+    """
+
+    @functools.wraps(method)
+    def wrapper(self, *args, **kwargs):
+        try:
+            return method(self, *args, **kwargs)
+        except TypeError as error:
+            explained = _none_error(error, self.keys())
+            if explained is None:
+                raise
+            raise explained from error
+
+    return wrapper
 
 
 def _is_finite(*values):
@@ -184,6 +204,7 @@ class Histogram:
         ]
         return clean, sum(count for _, count in clean)
 
+    @_explain_none
     def mean(self):
         """Mean of the distribution."""
         if self._has_unknown():
@@ -202,6 +223,7 @@ class Histogram:
             return float(exact / Fraction(total))
         return mean
 
+    @_explain_none
     def variance(self):
         """Variance of the distribution."""
         if self._has_unknown():
@@ -261,6 +283,7 @@ class Histogram:
                 raise UnorderableElements(msg)
         return items
 
+    @_explain_none
     def max(self, include_zero=False):
         """Maximum observed value with non-zero count."""
         if self[UNKNOWN] != 0:
@@ -268,6 +291,7 @@ class Histogram:
         items = self._observed(include_zero)
         return items[-1][0] if items else UNKNOWN
 
+    @_explain_none
     def min(self, include_zero=False):
         """Minimum observed value with non-zero count."""
         if self[UNKNOWN] != 0:
@@ -339,6 +363,7 @@ class Histogram:
     def median(self, alpha=0.5, smallest_count=None):
         return self.quantile(0.5, alpha=alpha, smallest_count=smallest_count)
 
+    @_explain_none
     def quantiles(self, q_list, alpha=0.5, smallest_count=None):
         f = self._quantile_function(alpha=alpha, smallest_count=smallest_count)
         return [f(q) for q in q_list]

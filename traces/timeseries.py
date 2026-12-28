@@ -43,9 +43,23 @@ def _carry_unknown(function):
         for value in values:
             if value is UNKNOWN:
                 return UNKNOWN
-        return function(*values)
+        return _call(function, values, *values)
 
     return wrapper
+
+
+def _call(function, values, *args):
+    """`function(*args)`, with a note on None in the error if it raises a
+    TypeError and one of `values` is None.
+
+    """
+    try:
+        return function(*args)
+    except TypeError as error:
+        explained = utils._none_error(error, values)
+        if explained is None:
+            raise
+        raise explained from error
 
 
 def _and(x, y):
@@ -148,12 +162,13 @@ def _unknown_error(name, start, end, unknown_periods, call, mask=False):
         given = "..., "
     exclude = call.format(given + 'unknown="exclude"')
     propagate = call.format(given + 'unknown="propagate"')
+    span = f"{start!r}, {end!r}" if finite else "start, end"
     msg = (
         f"{name}() {_describe_span(start, end)}: {what} is UNKNOWN for "
         f"a total of {total}, the first time {_describe_span(t0, t1)}.\n"
         f"  To leave the unknown time out:      {exclude}\n"
         f"  To get UNKNOWN back instead:        {propagate}\n"
-        "  To see where the value is unknown:  ts.unknown_intervals(start, end)"
+        f"  To see where the value is unknown:  ts.unknown_intervals({span})"
     )
     return ValueError(msg)
 
@@ -737,6 +752,35 @@ class TimeSeries:
         return TimeSeries(
             ((time + delta, value) for time, value in self.items()),
             default=self.default,
+        )
+
+    def replace(self, old, new, compact=False):
+        """A new TimeSeries with `new` wherever the value is `old`, the
+        default included. The times stay the same.
+
+        Use it where data says "not known" in its own way, such as None,
+        NaN or -999, to turn that into UNKNOWN, or the other way around to
+        fill unknown time with a value:
+
+            >>> ts = TimeSeries({0: 1, 5: None, 8: 2})
+            >>> ts.replace(None, UNKNOWN)
+            TimeSeries({0: 1, 5: UNKNOWN, 8: 2})
+            >>> ts.replace(None, UNKNOWN).replace(UNKNOWN, 0)
+            TimeSeries({0: 1, 5: 0, 8: 2}, default=0)
+
+        Values match as they do when comparing series: NaN matches NaN,
+        and UNKNOWN matches only UNKNOWN.
+
+        Args:
+
+            compact (bool): If True, leave out measurements that only
+                repeat the value before them.
+
+        """
+        return self._operation(
+            None,
+            lambda value, _: new if _same_value(value, old) else value,
+            compact=compact,
         )
 
     def remove(self, time):
@@ -1962,7 +2006,7 @@ class TimeSeries:
                 return values
             known = [value for value in values if value is not UNKNOWN]
             if len(known) == len(values):
-                return operation(values)
+                return _call(operation, values, values)
             if unknown == "raise":
                 when = (
                     "before the first measurement"
@@ -1977,7 +2021,7 @@ class TimeSeries:
                 raise ValueError(msg)
             if unknown == "propagate" or not known:
                 return UNKNOWN
-            return operation(known)
+            return _call(operation, known, known)
 
         default = combine([ts.default for ts in ts_list])
 
@@ -2621,7 +2665,8 @@ class TimeSeries:
     def __eq__(self, other):
         """`a == b`: whether two series have the same default and the same
         measurements, at the same times with the same values. So if it's
-        True, nothing can tell them apart.
+        True, nothing can tell them apart. NaN is the same as NaN, and
+        UNKNOWN as UNKNOWN.
 
         To compare only the values over time, use `a.equals(b)`, and for
         a series of True and False at each time, `a.eq(b)`.
@@ -2629,14 +2674,16 @@ class TimeSeries:
         """
         if not isinstance(other, TimeSeries):
             return NotImplemented
-        # compare as part of a list, which is how the values are compared
-        mine = [self.default, *self.items()]
-        others = [other.default, *other.items()]
-        try:
-            return mine == others
-        except (TypeError, ValueError):
-            # some of the values are arrays or pandas.NA
-            return utils.is_same(mine, others)
+        mine, others = list(self.items()), list(other.items())
+        # values are the same as when compacting: NaN is the same as NaN
+        return (
+            len(mine) == len(others)
+            and _same_value(self.default, other.default)
+            and all(
+                t0 == t1 and _same_value(v0, v1)
+                for (t0, v0), (t1, v1) in zip(mine, others, strict=True)
+            )
+        )
 
     __hash__ = None
 

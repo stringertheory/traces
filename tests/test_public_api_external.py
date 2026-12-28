@@ -236,6 +236,7 @@ COVERED = {
     "timeseries.TimeSeries.set_interval": "editing::TestEdits",
     "timeseries.TimeSeries.set_many": "editing::TestEdits",
     "timeseries.TimeSeries.shift": "operators::test_shift",
+    "timeseries.TimeSeries.replace": "operators::test_replace",
     "timeseries.TimeSeries.slice": "time::test_slice",
     "timeseries.TimeSeries.sum": "operators::test_named_methods",
     "timeseries.TimeSeries.threshold": "operators::test_threshold",
