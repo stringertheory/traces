@@ -38,8 +38,9 @@ def generate_sensor_data(
     # Total number of readings
     n_readings = int(duration_days * avg_readings_per_day)
 
-    # Create time series with some randomness in measurement times
-    ts = traces.TimeSeries(default=None)
+    # Create time series with some randomness in measurement times. Before
+    # the first reading the temperature is traces.UNKNOWN.
+    ts = traces.TimeSeries()
 
     readings = []
     for i in range(n_readings):
@@ -120,8 +121,9 @@ def print_sensor_stats(name, ts):
     """Print basic statistics for a sensor time series"""
     print(f"\n== {name} Sensor Statistics ==")
 
-    # Calculate statistics using distribution
-    dist = ts.distribution()
+    # Calculate statistics using distribution, from the first to the last
+    # reading
+    dist = ts.distribution(**ts.measured_span())
     print(f"Average: {dist.mean():.1f}°C")
     print(f"Min: {dist.min():.1f}°C")
     print(f"Max: {dist.max():.1f}°C")
@@ -141,15 +143,13 @@ print_sensor_stats("Outside", temp_outside)
 
 # 2. Merge multiple sensors to find temperature difference
 # Calculate the difference between inside and outside temperature
-temp_diff = traces.TimeSeries.merge(
-    [temp_kitchen, temp_outside],
-    operation=lambda values: values[0] - values[1]
-    if None not in values
-    else None,
-)
+# Before the first reading of either sensor the difference is UNKNOWN, so
+# leave that time out of the average
+temp_diff = temp_kitchen - temp_outside
+average_diff = temp_diff.mean(**temp_diff.measured_span(), unknown="exclude")
 
 print("\n== Indoor/Outdoor Temperature Difference ==")
-print(f"Average difference: {temp_diff.distribution().mean():.1f}°C")
+print(f"Average difference: {average_diff:.1f}°C")
 
 
 # 3. Detect events when temperature crosses thresholds
@@ -307,18 +307,18 @@ print("-" * 60)
 for i, t in enumerate(times):
     if i < 5:  # Show only first 5 hours
         k_val = (
-            "None"
-            if resampled["Kitchen"][i] is None
+            "UNKNOWN"
+            if resampled["Kitchen"][i] is traces.UNKNOWN
             else f"{resampled['Kitchen'][i]:.1f}°C"
         )
         l_val = (
-            "None"
-            if resampled["Living Room"][i] is None
+            "UNKNOWN"
+            if resampled["Living Room"][i] is traces.UNKNOWN
             else f"{resampled['Living Room'][i]:.1f}°C"
         )
         o_val = (
-            "None"
-            if resampled["Outside"][i] is None
+            "UNKNOWN"
+            if resampled["Outside"][i] is traces.UNKNOWN
             else f"{resampled['Outside'][i]:.1f}°C"
         )
         print(
@@ -327,11 +327,11 @@ for i, t in enumerate(times):
 
 
 # 6. Find all periods where outside temperature is below freezing
-freezing_mask = temp_outside.threshold(0, inclusive=False).to_bool(invert=True)
+freezing_mask = temp_outside <= 0
 
 print("\n== Periods Below Freezing ==")
 for i, (start, end, _is_freezing) in enumerate(
-    freezing_mask.iterperiods(value=True)
+    freezing_mask.iterperiods(**temp_outside.measured_span(), value=True)
 ):
     if i < 3:  # Show only first 3 periods
         duration = (end - start).total_seconds() / 3600  # Hours

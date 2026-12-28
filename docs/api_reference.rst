@@ -24,17 +24,15 @@ cart by the number of minutes within a shopping trip.
 
 If you want to know what's in the cart at 2 minutes, you can simply
 get the value using :code:`cart[2]` and you'll see :code:`{'broccoli',
-'apple'}`. By default, if you ask for a time before the first
-measurement, you'll get `None`.
+'apple'}`. If you ask for a time before the first measurement, you'll get
+:code:`traces.UNKNOWN`, because nothing says what was in the cart then.
 
 .. code:: python
 
-    >>> cart = traces.TimeSeries()
     >>> cart[-1]
-    None
+    UNKNOWN
 
-If, however, you set the default when creating the TimeSeries, you'll
-get that instead:
+If you do know, set the default when creating the TimeSeries:
 
 .. code:: python
 
@@ -46,10 +44,10 @@ In this case, it might also make sense to add the t=0 point as a
 measurement with :code:`cart[0] = set()`.
 
 A time series has a value at *all* times, and the default is its value
-from the beginning of time until the first measurement. Think of it as
-measured at minus infinity, although it isn't counted as a
-measurement. That's why two time series with different defaults aren't
-equal, and why an operation applies to the defaults too:
+from the beginning of time until the first measurement. It isn't counted
+as a measurement, but it is a value: that's why two time series with
+different defaults aren't equal, and why an operation applies to the
+defaults too:
 
 .. code:: python
 
@@ -62,14 +60,34 @@ equal, and why an operation applies to the defaults too:
     >>> (a - b)[0]
     -3
 
-A constant is shorthand for a time series that only has a default, so
-:code:`a + 1` has the same values as :code:`a +
-traces.TimeSeries(default=1)`. A value of `None` means "not known",
-and so does the result of doing arithmetic with it. :doc:`semantics`
-has all of the rules.
+Operators work time by time, and the result has a measurement wherever
+either series has one. A constant is shorthand for a time series that
+only has a default, so :code:`a + 1` has the same values as :code:`a +
+traces.TimeSeries(default=1)`, and :code:`a > 12` is a series of True and
+False. Where a value is :code:`UNKNOWN`, so is the result.
+
+.. image:: _static/img/time_by_time.png
+   :alt: Series a and b, a + b and a > b.
+
+Questions about a stretch of time, like the mean, take a :code:`start` and
+an :code:`end`. Without them they cover all of time, which has no mean,
+so that raises an error that says what to do instead:
+
+.. code:: python
+
+    >>> a.mean(0, 10)
+    14.0
+    >>> a.mean(**a.measured_span())  # from the first to the last measurement
+    10.0
+    >>> traces.TimeSeries({1: 10, 5: 20}).mean(0, 10, unknown="exclude")
+    15.555555555555555
+
+A series has no single truth value, so :code:`if ts:` raises
+:code:`TypeError`: use :code:`ts.is_empty()`, :code:`ts.all(start, end)`
+or :code:`ts.any(start, end)`. :doc:`semantics` has all of the rules.
 
 Visualizing Time Series
-++++++++++++++++++++++
++++++++++++++++++++++++
 
 The TimeSeries class provides a :code:`plot()` method for easy visualization of your data:
 
@@ -109,6 +127,8 @@ The plot method returns matplotlib objects that you can further customize or sav
     >>>
     >>> # Save the plot to a file
     >>> fig.savefig("my_timeseries.png")
+
+Where the value is :code:`UNKNOWN`, the plot has a gap.
 
 .. autoclass:: traces.TimeSeries
     :members:
@@ -160,3 +180,15 @@ EventSeries is useful for analyzing:
 
 .. autoclass:: traces.EventSeries
     :members:
+
+.. _unknown:
+
+UNKNOWN
+-------
+
+.. data:: traces.UNKNOWN
+
+    The value of a series where it isn't known, and the default default.
+    Operators give UNKNOWN where a value is UNKNOWN, and reductions raise
+    over UNKNOWN time unless ``unknown="exclude"`` or
+    ``unknown="propagate"``. ``bool(UNKNOWN)`` raises ``TypeError``.

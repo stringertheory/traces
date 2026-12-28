@@ -127,6 +127,30 @@ grocery basket by the number of minutes within a shopping trip.
 >>> time_series[3.5] = {'apple', 'beets'} # mmm, beets
 ```
 
+### Knowing what you don't know
+
+Before the first measurement, the value isn't known: it's `traces.UNKNOWN`,
+unless you give a `default`. You can also set a value to `UNKNOWN`, for
+example while a sensor is down. Arithmetic with `UNKNOWN` gives `UNKNOWN`,
+and questions about a stretch of time raise an error over unknown time
+unless you say what to do with it.
+
+![](docs/_static/img/step_function.png)
+
+```pycon
+>>> light = traces.TimeSeries({2: 3, 4: 5, 6: traces.UNKNOWN, 8: 4})
+>>> light[0]
+UNKNOWN
+>>> light.mean(2, 10, unknown="exclude")
+4.0
+>>> light.unknown_intervals(2, 10)
+[(6, 8)]
+```
+
+The [principles](docs/principles.md) behind the API, and
+[what the numbers mean](https://traces.readthedocs.io/en/master/semantics.html),
+explain the rules.
+
 ## More info
 
 To learn more, check the [examples](https://traces.readthedocs.io/en/master/examples.html) and the detailed [reference](https://traces.readthedocs.io/en/master/api_reference.html#).

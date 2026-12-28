@@ -115,8 +115,33 @@ How many lights are typically on during business hours, from 8am to
 The ``distribution`` function returns a :ref:`Histogram <histogram>`
 that can be used to get summary metrics such as the mean or quantiles.
 
+Knowing what you don't know
++++++++++++++++++++++++++++
+
+Before the first measurement, the value isn't known: it's
+``traces.UNKNOWN``, unless you give a ``default``. You can also set a value
+to ``UNKNOWN``, for example while a sensor is down. Arithmetic with
+``UNKNOWN`` gives ``UNKNOWN``, and questions about a stretch of time raise
+an error over unknown time unless you say what to do with it.
+
+.. figure:: _static/img/step_function.png
+   :alt: Two step functions with the same measurements, with UNKNOWN
+         drawn hatched.
+
+.. code:: python
+
+    >>> light = traces.TimeSeries({2: 3, 4: 5, 6: traces.UNKNOWN, 8: 4})
+    >>> light[0]
+    UNKNOWN
+    >>> light.mean(2, 10, unknown="exclude")
+    4.0
+    >>> light.unknown_intervals(2, 10)
+    [(6, 8)]
+
+:doc:`semantics` has all of the rules.
+
 Tracking discrete events
-+++++++++++++++++++++++
+++++++++++++++++++++++++
 
 The traces library also provides an :ref:`EventSeries <eventseries>` class
 for tracking discrete events that occur at specific times, like system

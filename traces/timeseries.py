@@ -456,10 +456,9 @@ class TimeSeries:
 
         Args:
             time: The time at which to get the value
-            interpolate (str): The interpolation method to use. Available options:
-                - "previous": Use the value from the most recent measurement time
-                   (step function / zero-order hold)
-                - "linear": Use linear interpolation between adjacent measurements
+            interpolate (str): "previous" (default) for the value of the
+                latest measurement at or before `time`, or "linear" for the
+                straight line between the measurements around it.
 
         Returns:
             The interpolated value at the specified time
@@ -2787,10 +2786,10 @@ class TimeSeries:
         the specified interpolation method.
 
         Args:
-            interpolate (str): Interpolation method between points. Options are:
-                - "previous": Step-like plot where each value stays constant until
-                  the next value (default)
-                - "linear": Straight lines between data points
+            interpolate (str): "previous" (default) for steps, where each
+                value stays the same until the next one, or "linear" for
+                straight lines between the points. Where the value is
+                UNKNOWN there is a gap.
             figure_width (float): Width of the figure in inches (default: 12)
             linewidth (float): Width of the connecting lines (default: 1)
             marker (str): Marker style for data points, using matplotlib marker

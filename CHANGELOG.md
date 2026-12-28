@@ -7,24 +7,52 @@ tests. The rules are written down in `docs/semantics.rst`.
 
 ### Changed
 
-These give a different result than 0.7.0 without being a plain bug fix:
+These give a different result than 0.7.0 without being a plain bug fix. The
+reasons are in `docs/principles.md`.
 
+- `traces.UNKNOWN` is the default default, and the only special value: it means
+  the value isn't known. `None` is an ordinary value now, and `TimeSeries()[t]`
+  before the first measurement is `UNKNOWN` instead of `None`.
+  - Operators give `UNKNOWN` where a value is `UNKNOWN`, without calling the
+    function. `&` and `|` only give `UNKNOWN` if the answer depends on it:
+    `False & UNKNOWN` is `False`.
+  - Reductions (`mean`, `distribution`, `sample_interval`, `moving_average`,
+    `bin`, ...) raise over time at which the value is `UNKNOWN`, with a message
+    that names the fix. `unknown="exclude"` leaves that time out, and
+    `unknown="propagate"` gives `UNKNOWN`.
+  - `Histogram` statistics are `UNKNOWN` if `UNKNOWN` has a count or nothing
+    does (they were `None`), and `None` is no longer left out.
+  - `traces.operations` (`ignorant_sum`, `strict_sum`, `unknown_if_none`) and
+    `traces.decorators` are removed. `TimeSeries.merge(list, operation=sum)` is
+    the old `strict_sum` with `UNKNOWN` in place of `None`, and
+    `merge(..., unknown="exclude")` the old `ignorant_sum`.
 - The default is the value of a series from the beginning of time until the first
   measurement, although it isn't counted as a measurement. So:
   - An operator applies the same function to the defaults as to the values, and
     `(a - b).default` is `a.default - b.default` instead of `None`. This
     includes `*`, `&`, `|`, `^`, `threshold` and `operation` (#113, #279). An
     explicit `operation(..., default=x)` works as before.
-  - If that raises an error for two defaults that aren't `None`, such as `a / b`
-    with a default of 0 for both, then so does the operator.
+  - If that raises an error for the defaults, such as `a / b` with a default of 0
+    for both, then so does the operator.
   - `a == b` compares the defaults too. Use `a.equals(b, start, end)` to compare
     the values in a part of the time.
-  - `bool(ts)` is true if the default isn't `None` (#278). Use `ts.is_empty()` to
-    check for measurements.
-- `None` means "not known". `+`, `-`, `*`, `^` and `threshold` give `None` where a
-  value is `None`, and `~ts` and `to_bool` keep `None`. Before, `+` counted `None`
-  as 0, which is still possible with
-  `TimeSeries.merge([a, b], operation=traces.operations.ignorant_sum)`.
+- Reductions without `start` and `end` cover all of time, instead of the first to
+  the last measurement, and raise if that has no answer (a mean over infinite
+  time). Use `ts.mean(**ts.measured_span())` for the old range. A mask that is
+  truthy for a finite time is enough. `iterperiods()` and `slice()` cover all of
+  time too.
+- `bool(ts)` raises `TypeError` (#278), and so do `int(ts)` and `float(ts)`. Use
+  `ts.is_empty()`, `ts.all(start, end)` or `ts.any(start, end)`.
+- `t in ts` is whether there is a measurement at `t`, like for a `dict`.
+- `<`, `<=`, `>` and `>=` work time by time and give a series of booleans.
+- A `dict`, a list of pairs, an `EventSeries` or a pandas object as the other
+  operand raises `TypeError` instead of being used as a constant.
+- `merge` keeps a measurement at every time (`compact=False`), like the
+  operators; `compact=True` leaves out repeats. `compact()` also removes a first
+  measurement that repeats the default, and NaN counts as repeating NaN.
+- `repr(ts)` is `TimeSeries({...})`, with `default=...` after the measurements
+  if it isn't `UNKNOWN`.
+- `to_bool` and `~` give `False`/`True` for `None`, like `bool`.
 - Durations are real elapsed time for datetimes with a `ZoneInfo`: a day on which
   the clocks change counts 23 or 25 hours.
 - `bin()` keeps the last bin if the data ends in the middle of it.
@@ -44,6 +72,15 @@ These give a different result than 0.7.0 without being a plain bug fix:
 
 ### Added
 
+- `traces.UNKNOWN`, and `unknown="raise"`/`"exclude"`/`"propagate"` on
+  reductions and `merge`.
+- `ts.all(start, end)`, `ts.any(start, end)`, `ts.is_known()`,
+  `ts.unknown_intervals(start, end)` and `ts.measured_span()`.
+- `ts.eq`, `ne`, `lt`, `le`, `gt` and `ge`, the time-by-time comparisons, where
+  `eq` and `ne` take a `tolerance`. `ts.equals` takes a `tolerance` too.
+- `ts.shift(delta)` moves the measurements; operators never change times.
+- `compact=` on `sum`, `difference`, `multiply`, `logical_*`, `operation`,
+  `to_bool`, `threshold`, `is_not_none` and `iterperiods`.
 - `ts.equals(other, start, end)` compares the values of two series, optionally in
   a part of the time.
 - `+ - * / // % **` with a series or constant on either side, `-ts`, `+ts` and
@@ -67,8 +104,8 @@ These give a different result than 0.7.0 without being a plain bug fix:
 - `from_json` merged measurements less than a microsecond apart, and `to_json`
   didn't work with numpy integers.
 - The labels of a plot over less than a few days were all the same date.
-- And others, with a test for each in `tests/test_confirmed_bugs.py` and
-  `tests/test_found_bugs.py`.
+- And others. The property tests compare every public function with the
+  reference model; `tests/test_regressions.py` has the cases they don't reach.
 
 ## [0.6.5] - In Development
 

@@ -61,7 +61,7 @@ Note that `compact` changes the record and never the function: that's
 what makes a measurement it removes one that "repeats the value".
 
 The reference model checks this principle: every operation about the
-function gives the same answer for `ts` and `ts.compact()`.
+function gives the same answer for `ts` and a compacted copy of it.
 
 ## 2. What Python does on its own describes the record
 
@@ -179,6 +179,7 @@ ts = TimeSeries({0: 1, 10: 2}, default=0)
 
 ts.mean(0, 20)       # 1.5
 ts.all(0, 20)        # True: the value is truthy from 0 to 20
+ts.any(0, 20)        # True: the value is truthy somewhere between 0 to 20
 ts.equals(other)     # no range given: compares all time
 ts.mean()            # error: a mean over all time doesn't exist
 ```
@@ -351,7 +352,7 @@ a = TimeSeries({0: 1, 5: 1, 10: 2})
 b = TimeSeries({0: 0, 3: 0})
 
 a + b                   # measurements at 0, 3, 5 and 10
-(a + b).compact()       # measurements at 0 and 10
+a.sum(b, compact=True)  # measurements at 0 and 10
 list(a.iter_transitions())                # the changes at 0 (from UNKNOWN) and 10
 list(a.iter_transitions(compact=False))   # also the measurement at 5
 ```

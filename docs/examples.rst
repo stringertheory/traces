@@ -33,24 +33,26 @@ individual traces and merge them into a single TimeSeries where the
 values is the total wattage.
 
 .. literalinclude:: ../examples/helloworld.py
-   :lines: 37
+   :lines: 36-37
 
 The merged time series has times that are the union of all times in
 the individual series. Since each time series is the wattage of the
 lightbulb, the values after the sum are the total wattage used over
-time. Here's how to check the mean power consumption in January.
+time. Questions about a stretch of time, like the mean, take a ``start``
+and an ``end``, so ``january`` holds the range we're interested in.
+Here's how to check the mean power consumption in January.
 
 .. literalinclude:: ../examples/helloworld.py
-   :lines: 41-45
+   :lines: 39-42
 
 Let's say we want to break this down to see how the distribution of
 power consumption varies by time of day.
 
 .. literalinclude:: ../examples/helloworld.py
-   :lines: 49-50
+   :lines: 44-47
 
 Visualizing Time Series
-----------------------
+-----------------------
 
 You can easily visualize time series data using the built-in `plot()` method:
 
@@ -78,13 +80,13 @@ You can easily visualize time series data using the built-in `plot()` method:
 Or day of week.
 
 .. literalinclude:: ../examples/helloworld.py
-   :lines: 52-53
+   :lines: 49-50
 
 Finally, we just want to look at the distribution of power consumption
 during business hours on each day in January.
 
 .. literalinclude:: ../examples/helloworld.py
-   :lines: 57-61
+   :lines: 52-57
 
 In practice, you'd probably be plotting these distribution and time
 series using your tool of choice.
@@ -101,7 +103,7 @@ for that type of thing. Let's convert to a `pandas Series
 <http://pandas.pydata.org/pandas-docs/stable/generated/pandas.Series.html>`_.
 
 .. literalinclude:: ../examples/helloworld.py
-   :lines: 68
+   :lines: 59-66
 
 That will convert to a regularly-spaced time series using a moving
 average to avoid `aliasing <https://en.wikipedia.org/wiki/Aliasing>`_

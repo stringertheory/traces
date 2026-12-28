@@ -34,21 +34,19 @@ def read_all(pattern="examples/data/lightbulb-*.csv"):
 ts_list = read_all()
 
 total_watts = traces.TimeSeries.merge(ts_list, operation=sum)
+january = {"start": datetime(2016, 1, 1), "end": datetime(2016, 2, 1)}
 
 # use distribution to look at the distribution of number of lights on
 # over a month
-histogram = total_watts.distribution(
-    start=datetime(2016, 1, 1),
-    end=datetime(2016, 2, 1),
-)
+histogram = total_watts.distribution(**january)
 print(histogram.mean())
 
 # use distribution with mask to look at the median/lower/upper of
 # lights on by hour of day, plot with your tool of choice
-for hour, distribution in total_watts.distribution_by_hour_of_day():
+for hour, distribution in total_watts.distribution_by_hour_of_day(**january):
     print(hour, distribution.quantiles([0.25, 0.5, 0.75]))
 
-for day, distribution in total_watts.distribution_by_day_of_week():
+for day, distribution in total_watts.distribution_by_day_of_week(**january):
     print(day, distribution.quantiles([0.25, 0.5, 0.75]))
 
 # look at the typical number of lights on during business hours
@@ -64,5 +62,5 @@ for t in datetime_range(datetime(2016, 1, 1), datetime(2016, 2, 1), "days"):
 # statsmodels/pandas to forecast electricity usage "Modeling Time
 # Series" http://tomaugspurger.github.io/modern-7-timeseries.html, in
 # the Jupyter notebook it's `In [17]`.
-regular = total_watts.moving_average(300, pandas=True)
+regular = total_watts.moving_average(300, **january, pandas=True)
 print(regular)
