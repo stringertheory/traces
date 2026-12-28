@@ -6,9 +6,10 @@ but is a little faster for read operations on TimeSeries.
 """
 
 import bisect
+import itertools
 import operator
 
-from .utils import check_time
+from .utils import _comparison_error, check_time
 
 
 def _as_dict(data):
@@ -49,6 +50,14 @@ def _check_ordered(keys):
         check_time(key)
 
 
+def _reraise(error, keys, new=()):
+    """Raise `error`, or one that names two keys that can't be compared."""
+    explained = _comparison_error(error, itertools.chain(new, keys))
+    if explained is None:
+        raise error
+    raise explained from error
+
+
 class SortedDict:
     """A dictionary that maintains keys in sorted order.
 
@@ -73,7 +82,11 @@ class SortedDict:
 
         # sort before changing anything, so that a key that can't be
         # compared leaves this object as it was
-        if self._dict:
+        try:
+            if not self._dict:
+                self._keys = sorted(new)
+                self._dict = new
+                return
             old = self._dict
             if old.keys().isdisjoint(new):
                 added = list(new)
@@ -85,10 +98,9 @@ class SortedDict:
             elif added:
                 # this is fast, because both parts are in order already
                 self._keys = sorted(self._keys + added)
-            old.update(new)
-        else:
-            self._keys = sorted(new)
-            self._dict = new
+        except TypeError as error:
+            _reraise(error, self._keys, new)
+        old.update(new)
 
     def __getitem__(self, key):
         return self._dict[key]
@@ -96,7 +108,10 @@ class SortedDict:
     def __setitem__(self, key, value):
         if key not in self._dict:
             check_time(key)
-            bisect.insort(self._keys, key)
+            try:
+                bisect.insort(self._keys, key)
+            except TypeError as error:
+                _reraise(error, self._keys, [key])
         self._dict[key] = value
 
     def __delitem__(self, key):
@@ -145,10 +160,16 @@ class SortedDict:
         return (k, self._dict[k])
 
     def bisect_left(self, key):
-        return bisect.bisect_left(self._keys, key)
+        try:
+            return bisect.bisect_left(self._keys, key)
+        except TypeError as error:
+            _reraise(error, self._keys, [key])
 
     def bisect_right(self, key):
-        return bisect.bisect_right(self._keys, key)
+        try:
+            return bisect.bisect_right(self._keys, key)
+        except TypeError as error:
+            _reraise(error, self._keys, [key])
 
     def islice(self, start=None, stop=None):
         """Iterate over keys from index start to stop."""
@@ -163,15 +184,15 @@ class SortedDict:
         if minimum is None:
             lo = 0
         elif inc_min:
-            lo = bisect.bisect_left(self._keys, minimum)
+            lo = self.bisect_left(minimum)
         else:
-            lo = bisect.bisect_right(self._keys, minimum)
+            lo = self.bisect_right(minimum)
         if maximum is None:
             hi = len(self._keys)
         elif inc_max:
-            hi = bisect.bisect_right(self._keys, maximum)
+            hi = self.bisect_right(maximum)
         else:
-            hi = bisect.bisect_left(self._keys, maximum)
+            hi = self.bisect_left(maximum)
         return lo, hi
 
     def delete_range(self, minimum, maximum, inclusive=(True, True)):

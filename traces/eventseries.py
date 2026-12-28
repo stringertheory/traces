@@ -19,6 +19,22 @@ def _check_ordered(values):
     return values
 
 
+def _explain(error, times):
+    """Raise `error`, or one that names two times that can't be compared."""
+    explained = utils._comparison_error(error, times)
+    if explained is None:
+        raise error
+    raise explained from error
+
+
+def _in_order(values):
+    """`sorted(values)`, with an error that says which can't be compared."""
+    try:
+        return sorted(values)
+    except TypeError as error:
+        _explain(error, values)
+
+
 class EventSeries(list):
     """A sorted collection of event times.
 
@@ -65,23 +81,23 @@ class EventSeries(list):
             data (iterable, optional): An optional iterable of time points.
         """
         if data is not None:
-            super().__init__(sorted(_check_ordered(list(data))))
+            super().__init__(_in_order(_check_ordered(list(data))))
         else:
             super().__init__()
 
     def append(self, value):
         """Add a single event, maintaining sorted order."""
         _check_ordered([value])
-        super().insert(bisect.bisect_right(self, value), value)
+        super().insert(self.bisect_right(value), value)
 
     def extend(self, values):
         """Add multiple events, maintaining sorted order."""
         added = _check_ordered(list(values))
-        super().__setitem__(slice(None), sorted([*self, *added]))
+        super().__setitem__(slice(None), _in_order([*self, *added]))
 
     def _replace(self, values):
         """Replace the contents, keeping them if the new ones are invalid."""
-        super().__setitem__(slice(None), sorted(_check_ordered(values)))
+        super().__setitem__(slice(None), _in_order(_check_ordered(values)))
 
     def insert(self, index, value):
         """Add a single event. The index is ignored, because the events
@@ -119,11 +135,17 @@ class EventSeries(list):
 
     def bisect_left(self, value):
         """Return the leftmost index where value can be inserted."""
-        return bisect.bisect_left(self, value)
+        try:
+            return bisect.bisect_left(self, value)
+        except TypeError as error:
+            _explain(error, [value, *self])
 
     def bisect_right(self, value):
         """Return the rightmost index where value can be inserted."""
-        return bisect.bisect_right(self, value)
+        try:
+            return bisect.bisect_right(self, value)
+        except TypeError as error:
+            _explain(error, [value, *self])
 
     def cumsum(self):
         """Alias for cumulative_sum()

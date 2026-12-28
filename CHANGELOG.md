@@ -59,7 +59,9 @@ reasons are in `docs/principles.md`.
 - `bin()` keeps the last bin if the data ends in the middle of it.
 - A time that can't be put in order raises when it's used, with a message
   that says why: `NaN` and `NaT` a `ValueError` (#230), and `None`, complex
-  numbers, `pd.NA` and sets a `TypeError`. A `DataFrame` as data raises a
+  numbers, `pd.NA` and sets a `TypeError`. Times that can't be compared with
+  each other, like numbers and text, raise a `TypeError` that names two of
+  them and says how to fix it. A `DataFrame` as data raises a
   `TypeError` with an explanation (#123).
 - An `EventSeries` stays sorted with `+=`, `*=`, `insert` and item assignment.
 - `from_json` turns object keys that are numbers into numbers. A key like

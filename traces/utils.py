@@ -1,5 +1,6 @@
 import calendar
 import datetime
+import itertools
 import math
 import numbers
 from fractions import Fraction
@@ -66,6 +67,44 @@ def check_time(time):
     error = _order_error(time)
     if error is not None:
         raise error
+
+
+def _kind(time):
+    """The type of a time, where naive and aware datetimes differ."""
+    return type(time), getattr(time, "tzinfo", 0) is None
+
+
+def _comparison_error(error, times):
+    """A TypeError like `error`, from sorting or searching `times`, that
+    names two of them that can't be compared and says what to do. None if
+    there aren't two like that, so that `error` stays as it is.
+
+    """
+    if not isinstance(error, TypeError):
+        return None
+    examples = {}
+    for time in times:
+        examples.setdefault(_kind(time), time)
+    for a, b in itertools.combinations(examples.values(), 2):
+        try:
+            a < b  # noqa: B015
+            b < a  # noqa: B015
+        except TypeError:
+            break
+    else:
+        return None
+    msg = (
+        f"{a!r} and {b!r} can't both be times in one series, because "
+        f"they can't be compared ({error})."
+    )
+    if isinstance(a, str) is not isinstance(b, str):
+        msg += (
+            "\n  To use text as times, convert it first, for example with "
+            "datetime.datetime.fromisoformat()."
+        )
+    elif isinstance(a, datetime.datetime) and isinstance(b, datetime.datetime):
+        msg += "\n  Give every time a time zone, or none of them."
+    return TypeError(msg)
 
 
 def check_ordered(*times):

@@ -177,6 +177,21 @@ def test_5_no_obvious_answer_raises():
                 call()
     with pytest.raises(TypeError, match="None means no limit"):
         TimeSeries({None: 1}, default=0)
+    # and times in one series have to be comparable with each other
+    with pytest.raises(TypeError, match="fromisoformat"):
+        TimeSeries({0: 1, "a": 2})
+    with pytest.raises(TypeError, match="can't both be times"):
+        ts.set_many({7: 4, "a": 3})
+    assert ts == TimeSeries({0: 1})  # and nothing changed
+    with pytest.raises(TypeError, match="time zone"):
+        TimeSeries(
+            {
+                datetime(2020, 1, 1): 1,
+                datetime(2021, 1, 1, tzinfo=timezone.utc): 2,
+            }
+        )
+    with pytest.raises(TypeError, match="can't both be times"):
+        EventSeries([1, "a"])
     # but as a start or end, None means no limit
     assert ts.unknown_intervals(None, 1) == [(-float("inf"), 0)]
 

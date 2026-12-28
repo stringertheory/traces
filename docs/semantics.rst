@@ -38,7 +38,10 @@ Two measurements never share a time; the last one written wins.
   also when looking up a value: ``None``, complex numbers and ``pd.NA``
   raise ``TypeError``, and ``NaN`` and ``NaT`` (for which ``t <= t`` is
   false) raise ``ValueError``. So do sets (``TypeError``), which are only
-  partly ordered. As ``start`` or ``end``, ``None`` means no limit.
+  partly ordered. As ``start`` or ``end``, ``None`` means no limit. Times
+  in one series also have to be comparable with each other: mixing, say,
+  numbers and text, or naive and aware datetimes, raises a ``TypeError``
+  that names two of them, and leaves the series as it was.
   ``date`` works too, as long as everything added to it
   is a whole number of days (otherwise ``ValueError``).
 * **Values** can be anything.
