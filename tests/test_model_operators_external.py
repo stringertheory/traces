@@ -136,7 +136,11 @@ def assert_operation(calculate, function, models, axis, compact=False):
         assert set(result._d.keys()) == set(expected.times())
     for tick in EVERYWHERE:
         time = axis.time(tick)
-        assert exactly(result[time], expected.at(time))
+        if compact:
+            # True and 1 are the same, so compact can keep either one
+            assert same(result[time], expected.at(time))
+        else:
+            assert exactly(result[time], expected.at(time))
     return result
 
 

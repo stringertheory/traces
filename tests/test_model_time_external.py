@@ -920,7 +920,12 @@ def test_bin(data):
         return
     # without a window, the bins go from where the mask first counts to
     # where it last does
-    stretches = mask_model.stretches()
+    # in the time zone of the mask, which the model doesn't keep
+    stretches = [
+        (t0, t1)
+        for t0, t1, value in mask.iterperiods()
+        if value is UNKNOWN or value
+    ]
     if not stretches:
         assert len(ts.bin(size[0], mask=mask)) == 0
         return
