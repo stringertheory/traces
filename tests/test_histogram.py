@@ -29,34 +29,34 @@ def test_minmax_with_zeros():
     assert histogram.max() == 2
 
 
-def test_histogram_stats_with_nones():
+def test_histogram_stats_of_nothing():
     histogram = traces.Histogram()
 
-    assert histogram.mean() is None
-    assert histogram.variance() is None
-    assert histogram.standard_deviation() is None
-    assert histogram.min() is None
-    assert histogram.max() is None
-    assert histogram.median() is None
+    assert histogram.mean() is traces.UNKNOWN
+    assert histogram.variance() is traces.UNKNOWN
+    assert histogram.standard_deviation() is traces.UNKNOWN
+    assert histogram.min() is traces.UNKNOWN
+    assert histogram.max() is traces.UNKNOWN
+    assert histogram.median() is traces.UNKNOWN
 
-    histogram = traces.Histogram.from_dict({None: 1})
+    histogram = traces.Histogram.from_dict({traces.UNKNOWN: 1, 3: 1})
 
-    assert histogram.mean() is None
-    assert histogram.variance() is None
-    assert histogram.standard_deviation() is None
-    assert histogram.min() is None
-    assert histogram.max() is None
-    assert histogram.median() is None
+    assert histogram.mean() is traces.UNKNOWN
+    assert histogram.variance() is traces.UNKNOWN
+    assert histogram.standard_deviation() is traces.UNKNOWN
+    assert histogram.min() is traces.UNKNOWN
+    assert histogram.max() is traces.UNKNOWN
+    assert histogram.median() is traces.UNKNOWN
 
     ts = traces.TimeSeries()
-    ts[0] = None
+    ts[0] = traces.UNKNOWN
     ts[1] = 5
     ts[2] = 6
-    ts[3] = None
+    ts[3] = traces.UNKNOWN
     ts[9] = 7
-    ts[10] = None
+    ts[10] = traces.UNKNOWN
 
-    histogram = ts.distribution(start=0, end=10)
+    histogram = ts.distribution(start=0, end=10, unknown="exclude")
     assert histogram.mean() == 6
     assert histogram.max() == 7
     assert histogram.min() == 5

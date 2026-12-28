@@ -15,14 +15,171 @@ import re
 import warnings
 from fractions import Fraction
 
-from . import histogram, infinity, operations, plot, utils
+from . import histogram, infinity, plot, utils
 from .sorted_dict import SortedDict
+from .unknown import UNKNOWN
 
 NotGiven = object()
 
+UNKNOWN_OPTIONS = ("raise", "exclude", "propagate")
 
-def _is_truthy(_t0, _t1, value):
-    return bool(value)
+
+def _check_unknown_option(unknown):
+    if unknown not in UNKNOWN_OPTIONS:
+        msg = (
+            f"unknown must be one of {', '.join(map(repr, UNKNOWN_OPTIONS))}, "
+            f"got {unknown!r}"
+        )
+        raise ValueError(msg)
+
+
+def _carry_unknown(function):
+    """The same function, except that it gives UNKNOWN without being
+    called when one of the values is UNKNOWN.
+
+    """
+
+    def wrapper(*values):
+        for value in values:
+            if value is UNKNOWN:
+                return UNKNOWN
+        return function(*values)
+
+    return wrapper
+
+
+def _and(x, y):
+    """`x and y`, where UNKNOWN only matters if the answer depends on it."""
+    if x is UNKNOWN:
+        return y if y is not UNKNOWN and not y else UNKNOWN
+    return x and y
+
+
+def _or(x, y):
+    """`x or y`, where UNKNOWN only matters if the answer depends on it."""
+    if x is UNKNOWN:
+        return y if y is not UNKNOWN and y else UNKNOWN
+    return x or y
+
+
+def _is_nan(value):
+    return isinstance(value, numbers.Real) and value != value
+
+
+def _same_value(x, y, tolerance=None):
+    """Whether two values say the same thing: NaN is the same as NaN."""
+    if utils.is_same(x, y) or (_is_nan(x) and _is_nan(y)):
+        return True
+    if tolerance is None or x is UNKNOWN or y is UNKNOWN:
+        return False
+    try:
+        return bool(abs(x - y) <= tolerance)
+    except TypeError:
+        return False
+
+
+def _looks_like_series(value):
+    """Whether a value has times of its own, so that using it as one value
+    at all times would be a mistake.
+
+    """
+    from .eventseries import EventSeries
+
+    if isinstance(value, dict | EventSeries):
+        return True
+    if hasattr(value, "index") and hasattr(value, "iloc"):
+        # pandas Series and DataFrame
+        return True
+    return (
+        isinstance(value, list | tuple)
+        and len(value) > 0
+        and all(
+            isinstance(item, list | tuple) and len(item) == 2 for item in value
+        )
+    )
+
+
+def _check_constant(other):
+    if not isinstance(other, TimeSeries) and _looks_like_series(other):
+        msg = (
+            f"can't use a {type(other).__name__} as a constant, because it "
+            "has times of its own. Make a TimeSeries of it first: "
+            "TimeSeries(data)"
+        )
+        raise TypeError(msg)
+
+
+def _describe_span(start, end):
+    first = "the beginning of time" if start == -infinity.inf else str(start)
+    last = "the end of time" if end == infinity.inf else str(end)
+    return f"from {first} to {last}"
+
+
+def _total_duration(periods):
+    total = None
+    for t0, t1, *_ in periods:
+        duration = _minus(t1, t0)
+        total = duration if total is None else total + duration
+    return total
+
+
+def _no_answer_error(name, start, end, call):
+    msg = (
+        f"{name}() has no answer for an infinite time, here "
+        f"{_describe_span(start, end)}.\n"
+        "  To use the time from the first to the last measurement:  "
+        f"{call.format('**ts.measured_span()')}\n"
+        "  To use another range:  "
+        f"{call.format('start, end')}"
+    )
+    return ValueError(msg)
+
+
+def _unknown_error(name, start, end, unknown_periods, call, mask=False):
+    what = "the value or the mask" if mask else "the value"
+    t0, t1, *_ = unknown_periods[0]
+    total = _total_duration(unknown_periods)
+    finite = not infinity.is_infinite(start) and not infinity.is_infinite(end)
+    if "..." in call:
+        given = ""
+    elif finite:
+        given = f"{start!r}, {end!r}, "
+    else:
+        given = "..., "
+    exclude = call.format(given + 'unknown="exclude"')
+    propagate = call.format(given + 'unknown="propagate"')
+    msg = (
+        f"{name}() {_describe_span(start, end)}: {what} is UNKNOWN for "
+        f"a total of {total}, the first time {_describe_span(t0, t1)}.\n"
+        f"  To leave the unknown time out:      {exclude}\n"
+        f"  To get UNKNOWN back instead:        {propagate}\n"
+        "  To see where the value is unknown:  ts.unknown_intervals(start, end)"
+    )
+    return ValueError(msg)
+
+
+def _unknown_mask_error(name, t0, t1):
+    msg = (
+        f"{name}(): the mask is UNKNOWN {_describe_span(t0, t1)}, so it "
+        "isn't known whether that time counts. Give the mask a default, "
+        "for example TimeSeries(data, default=False), or choose start and "
+        "end where the mask is known."
+    )
+    return ValueError(msg)
+
+
+def _compact_periods(periods):
+    """Join neighbouring periods with the same value."""
+    previous = None
+    for t0, t1, value in periods:
+        if previous is not None and _same_value(previous[2], value):
+            previous = (previous[0], t1, value)
+            continue
+        if previous is not None:
+            yield previous
+        previous = (t0, t1, value)
+    if previous is not None:
+        yield previous
 
 
 def _as_duration(value, time):
@@ -88,19 +245,6 @@ def _parse_time(text):
     return datetime.datetime.fromisoformat(text)
 
 
-def _function_of_defaults(function, defaults, *args):
-    """The default for the result of an operation. If the function doesn't
-    work because a default isn't known, then neither is the result.
-
-    """
-    try:
-        return function(*args)
-    except Exception:
-        if any(default is None for default in defaults):
-            return None
-        raise
-
-
 def _nan_or(function, weighted):
     values = [value for value, _ in weighted]
     # NaN has no order, so max and min would depend on where it is
@@ -156,7 +300,7 @@ class TimeSeries:
     # this, numpy would treat the series as an array of (time, value) rows.
     __array_ufunc__ = None
 
-    def __init__(self, data=None, default=None):
+    def __init__(self, data=None, default=UNKNOWN):
         self._d = SortedDict(data)
         self.default = default
 
@@ -173,17 +317,64 @@ class TimeSeries:
         """Iterate over sorted (time, value) pairs."""
         return iter(self.items())
 
+    def __contains__(self, time):
+        """`time in ts`: whether there is a measurement at `time`."""
+        if time != time:
+            utils.check_ordered(time)
+        return time in self._d
+
     def __bool__(self):
-        """Whether there is any value: a measurement, or a default."""
-        return bool(self._d) or self.default is not None
+        msg = (
+            "a TimeSeries has no single True or False value.\n"
+            "  To check for measurements:             not ts.is_empty()\n"
+            "  To check that it's true at all times:  ts.all(start, end)\n"
+            "  To check that it's ever true:          ts.any(start, end)"
+        )
+        raise TypeError(msg)
+
+    def _no_number(self, *args):
+        msg = (
+            "a TimeSeries has no single number.\n"
+            "  To get the value at a time:    ts[time]\n"
+            "  To get the mean over a range:  ts.mean(start, end)"
+        )
+        raise TypeError(msg)
+
+    __int__ = __float__ = _no_number
 
     def is_empty(self):
+        """Whether there are no measurements. The default isn't one."""
         return len(self) == 0
+
+    def measured_span(self):
+        """The time from the first to the last measurement, as the
+        `start` and `end` that every method with a time range accepts:
+
+            >>> ts = TimeSeries({0: 1, 10: 2})
+            >>> ts.measured_span()
+            {'start': 0, 'end': 10}
+            >>> ts.mean(**ts.measured_span())
+            1.0
+
+        The value of the last measurement doesn't count in that range,
+        because the range ends where it starts.
+
+        """
+        if self.is_empty():
+            msg = "measured_span() needs at least one measurement"
+            raise ValueError(msg)
+        first, last = self.first_key(), self.last_key()
+        if self._in_real_time()._d is not self._d:
+            # with a ZoneInfo the order is by the clock, which isn't the
+            # order in time if the clocks went back
+            first = min(self._d, key=utils.real_time)
+            last = max(self._d, key=utils.real_time)
+        return {"start": first, "end": last}
 
     @staticmethod
     def linear_interpolate(v0, v1, t):
-        if v0 is None or v1 is None:
-            return None
+        if v0 is UNKNOWN or v1 is UNKNOWN:
+            return UNKNOWN
         if type(v0) not in (int, float) or type(v1) not in (int, float):
             v0, v1 = utils.plain(v0), utils.plain(v1)
         return v0 + t * (v1 - v0)
@@ -277,15 +468,13 @@ class TimeSeries:
             ValueError: If an invalid interpolation method is specified
 
         Examples:
-            >>> ts = TimeSeries()
-            >>> ts[0] = 0
-            >>> ts[10] = 10
-            >>>
-            >>> # Previous value interpolation (default)
-            >>> ts.get(5)  # Returns 0
-            >>>
-            >>> # Linear interpolation
-            >>> ts.get(5, interpolate="linear")  # Returns 5
+            >>> ts = TimeSeries({0: 0, 10: 10})
+            >>> ts.get(5)  # the previous value
+            0
+            >>> ts.get(5, interpolate="linear")
+            5.0
+            >>> ts.get(-1)  # before the first measurement: the default
+            UNKNOWN
         """
         if time != time:
             utils.check_ordered(time)
@@ -330,14 +519,11 @@ class TimeSeries:
 
     def set(self, time, value, compact=False):
         """Set the value for the time series. If compact is True, only set the
-        value if it's different from what it would be anyway.
+        value if it's different from what it would be anyway, which is the
+        default if there are no measurements before it.
 
         """
-        if (
-            (len(self) == 0)
-            or (not compact)
-            or not utils.is_same(self.get(time), value)
-        ):
+        if not compact or not _same_value(self.get(time), value):
             self._d[time] = value
 
     def set_many(self, data, compact=False):
@@ -366,7 +552,7 @@ class TimeSeries:
             for t, new_value in new.items():
                 if new_value is value:
                     continue
-                if not utils.is_same(new_value, value):
+                if not _same_value(new_value, value):
                     kept[t] = new_value
                 value = new_value
             new._dict, new._keys = kept, list(kept)
@@ -383,7 +569,7 @@ class TimeSeries:
                 if previous not in new:
                     value = self._d[previous]
                 index += 1
-            if t in self._d or not utils.is_same(new_value, value):
+            if t in self._d or not _same_value(new_value, value):
                 filtered.append((t, new_value))
             value = new_value
         self._d.update(filtered)
@@ -411,7 +597,7 @@ class TimeSeries:
             >>> ts = TimeSeries(data=[(1, 5), (3, 2), (5, 4), (6, 1)])
             >>> ts.set_interval(2, 6, 3)
             >>> ts
-            TimeSeries(default=None, {1: 5, 2: 3, 6: 1})
+            TimeSeries({1: 5, 2: 3, 6: 1})
 
         Note:
 
@@ -456,13 +642,13 @@ class TimeSeries:
           >>> ts = TimeSeries(data=[(1, 5), (2, 5), (5, 5), (6, 1)])
           >>> ts.compact()
           >>> ts
-          TimeSeries(default=None, {1: 5, 6: 1})
+          TimeSeries({1: 5, 6: 1})
 
         """
-        previous_value = object()
+        previous_value = self.default
         redundant = []
         for time, value in self:
-            if utils.is_same(value, previous_value):
+            if _same_value(value, previous_value):
                 redundant.append(time)
             previous_value = value
         for time in redundant:
@@ -473,24 +659,7 @@ class TimeSeries:
         return self._d.items()
 
     def exists(self):
-        """Returns a new TimeSeries where values are True when the original value is not None.
-
-        Deprecated: Use `is_not_none()` instead, which has a clearer name.
-
-        Returns:
-            TimeSeries: A new TimeSeries with boolean values (True where original values
-                        are not None, False where they are None)
-
-        Examples:
-            >>> ts = TimeSeries()
-            >>> ts[0] = "data"
-            >>> ts[1] = None
-            >>> ts[2] = 42
-            >>> exists_ts = ts.exists()
-            >>> exists_ts[0]  # Returns True
-            >>> exists_ts[1]  # Returns False
-            >>> exists_ts[2]  # Returns True
-        """
+        """Deprecated: use `is_not_none()`, which has a clearer name."""
         warnings.warn(
             "The 'exists' method is deprecated. Use 'is_not_none' instead.",
             DeprecationWarning,
@@ -498,31 +667,78 @@ class TimeSeries:
         )
         return self.is_not_none()
 
-    def is_not_none(self):
-        """Returns a new TimeSeries where values are True when the original value is not None.
+    def is_not_none(self, compact=False):
+        """A TimeSeries that is True where the value isn't None, and False
+        where it is. `None` is an ordinary value, so where the value is
+        UNKNOWN, so is the result.
 
-        This method checks for None values in the TimeSeries and creates a new
-        TimeSeries with boolean values indicating presence (not None) or absence (None)
-        of values.
+            >>> ts = TimeSeries({0: "data", 1: None, 2: UNKNOWN})
+            >>> ts.is_not_none()
+            TimeSeries({0: True, 1: False, 2: UNKNOWN})
 
-        Returns:
-            TimeSeries: A new TimeSeries with boolean values (True where original values
-                        are not None, False where they are None)
-
-        Examples:
-            >>> ts = TimeSeries()
-            >>> ts[0] = "data"
-            >>> ts[1] = None
-            >>> ts[2] = 42
-            >>> exists_ts = ts.is_not_none()
-            >>> exists_ts[0]  # Returns True
-            >>> exists_ts[1]  # Returns False
-            >>> exists_ts[2]  # Returns True
         """
-        result = TimeSeries(default=self.default is not None)
-        for t, v in self:
-            result[t] = v is not None
+        return self.operation(
+            None, lambda value, _: value is not None, compact=compact
+        )
+
+    def is_known(self, compact=False):
+        """A TimeSeries that is True where the value isn't UNKNOWN, and
+        False where it is, also before the first measurement. It's never
+        UNKNOWN itself.
+
+            >>> ts = TimeSeries({0: 1, 5: UNKNOWN, 8: 2})
+            >>> ts.is_known()
+            TimeSeries({0: True, 5: False, 8: True}, default=False)
+
+        """
+        result = TimeSeries(
+            ((time, value is not UNKNOWN) for time, value in self.items()),
+            default=self.default is not UNKNOWN,
+        )
+        if compact:
+            result.compact()
         return result
+
+    def unknown_intervals(self, start=None, end=None):
+        """List of the (start, end) of each longest stretch of time in
+        which the value is UNKNOWN. Leaving out `start` or `end` means
+        from the beginning or to the end of time.
+
+            >>> ts = TimeSeries({0: 1, 5: UNKNOWN, 8: 2})
+            >>> ts.unknown_intervals()
+            [(-inf, 0), (5, 8)]
+            >>> ts.unknown_intervals(0, 10)
+            [(5, 8)]
+
+        """
+        result = []
+        for t0, t1, value in self.iterperiods(start, end):
+            if value is not UNKNOWN:
+                continue
+            if result and result[-1][1] == t0:
+                result[-1] = (result[-1][0], t1)
+            else:
+                result.append((t0, t1))
+        return result
+
+    def shift(self, delta):
+        """A new TimeSeries with every measurement `delta` later (or
+        earlier, if it's negative). The default stays the same.
+
+        Operators never change times: `ts + 1` adds 1 to the values,
+        `ts.shift(1)` moves them.
+
+            >>> TimeSeries({0: "a", 5: "b"}).shift(2)
+            TimeSeries({2: 'a', 7: 'b'})
+
+        """
+        if self.is_empty():
+            return TimeSeries(default=self.default)
+        delta = _as_duration(delta, self.first_key())
+        return TimeSeries(
+            ((time + delta, value) for time, value in self.items()),
+            default=self.default,
+        )
 
     def remove(self, time):
         """Allow removal of measurements from the time series. This throws an
@@ -573,29 +789,24 @@ class TimeSeries:
         """Number of points in the TimeSeries."""
         return self.n_measurements()
 
+    def _default_text(self, format_value):
+        if self.default is UNKNOWN:
+            return ""
+        return f", default={format_value(self.default)}"
+
     def __repr__(self):
-        """A detailed string representation for debugging.
+        """Like the call that makes this series, which leaves out the
+        default if it's UNKNOWN:
 
-        Returns:
-            str: A string representation showing the class name, default value,
-                 and all time-value pairs
+            >>> TimeSeries({0: 1}, default=0)
+            TimeSeries({0: 1}, default=0)
+
         """
-
-        def format_item(item):
-            return "{!r}: {!r}".format(*item)
-
         items = dict(self._d.items())
-        return f"{type(self).__name__}(default={self.default!r}, {items!r})"
+        return f"{type(self).__name__}({items!r}{self._default_text(repr)})"
 
     def __str__(self):
-        """A human-readable string representation (truncated if it gets too long).
-
-        Returns a string showing the class name, default value, and time-value pairs.
-        If there are more than MAX_LENGTH items, the middle section is truncated.
-
-        Returns:
-            str: A formatted string representation of the TimeSeries
-        """
+        """Like `repr`, but the middle is left out if it's long."""
 
         def format_item(item):
             return "{!s}: {!s}".format(*item)
@@ -623,7 +834,8 @@ class TimeSeries:
         else:
             items = ", ".join(format_item(_) for _ in self._d.items())
 
-        return f"{type(self).__name__}(default={self.default!r}, {{{items}}})"
+        default = self._default_text(repr)
+        return f"{type(self).__name__}({{{items}}}{default})"
 
     def iterintervals(self, n=2):
         """Iterate over groups of `n` consecutive measurement points in the
@@ -651,11 +863,8 @@ class TimeSeries:
 
     @staticmethod
     def _value_function(value):
-        # todo: should this be able to take NotGiven, so that it would
-        # be possible to filter for None explicitly?
-
-        # if value is None, don't filter
-        if value is None:
+        # NotGiven: don't filter
+        if value is NotGiven:
 
             def value_function(t0_, t1_, value_):
                 return True
@@ -664,31 +873,47 @@ class TimeSeries:
         elif callable(value):
             value_function = value
 
-        # if value is a constant other than None, then filter to
-        # return only the intervals where the value equals the
-        # constant
+        # otherwise, only the periods where the value is this one, which
+        # can be None or UNKNOWN too
         else:
 
             def value_function(t0_, t1_, value_):
-                return value_ == value
+                return _same_value(value_, value)
 
         return value_function
 
-    def iterperiods(self, start=None, end=None, value=None):
-        """This iterates over the periods (optionally, within a given time
-        span) and yields (interval start, interval end, value) tuples.
+    def iterperiods(self, start=None, end=None, value=NotGiven, compact=False):
+        """Yield (start, end, value) for each period between measurements,
+        cut at `start` and `end`. Leaving out `start` or `end` means from
+        the beginning or to the end of time, so then the first or last
+        period is infinite.
+
+        Args:
+
+            value (optional): Only yield the periods with this value, or
+                for which `value(start, end, value)` is truthy.
+
+            compact (bool): If True, a measurement that repeats the value
+                before it doesn't start a new period.
+
+            >>> ts = TimeSeries({0: "a", 5: "a", 8: "b"})
+            >>> list(ts.iterperiods(0, 10))
+            [(0, 5, 'a'), (5, 8, 'a'), (8, 10, 'b')]
+            >>> list(ts.iterperiods(0, 10, compact=True))
+            [(0, 8, 'a'), (8, 10, 'b')]
 
         """
-
-        # todo: add mask argument here.
-        # todo: check whether this can be simplified with newer SortedDict
-
         start, end = self._check_span(start, end)
-
         value_function = self._value_function(value)
+        periods = self._iterperiods(start, end)
+        if compact:
+            periods = _compact_periods(periods)
+        for t0, t1, period_value in periods:
+            if value_function(t0, t1, period_value):
+                yield t0, t1, period_value
 
+    def _iterperiods(self, start, end):
         # get start index and value
-
         start_index = self._d.bisect_right(start)
         if start_index:
             _, start_value = self._d.peekitem(start_index - 1)
@@ -701,8 +926,7 @@ class TimeSeries:
         interval_t0, interval_value = start, start_value
 
         for interval_t1 in self._d.islice(start_index, end_index):
-            if value_function(interval_t0, interval_t1, interval_value):
-                yield interval_t0, interval_t1, interval_value
+            yield interval_t0, interval_t1, interval_value
 
             # set start point to the end of this interval for next
             # iteration
@@ -714,42 +938,126 @@ class TimeSeries:
                 interval_value = self[interval_t0]
 
         # yield the time, duration, and value of the final period
-        if interval_t0 < end and value_function(
-            interval_t0, end, interval_value
-        ):
+        if interval_t0 < end:
             yield interval_t0, end, interval_value
 
-    def slice(self, start, end):
+    def slice(self, start=None, end=None):
         """Return an equivalent TimeSeries that only has points between
-        `start` and `end` (always starting at `start`)
+        `start` and `end` (always starting at `start`, and ending at `end`
+        if it's finite).
 
         """
-        start, end = self._check_span(start, end, allow_infinite=True)
+        start, end = self._check_span(start, end)
 
         result = TimeSeries(default=self.default)
-        for t0, t1, value in self.iterperiods(start, end):  # noqa: B007
-            result[t0] = value
+        for t0, t1, value in self._iterperiods(start, end):  # noqa: B007
+            if not infinity.is_infinite(t0):
+                result[t0] = value
 
-        result[t1] = self[t1]
+        if not infinity.is_infinite(t1):
+            result[t1] = self[t1]
 
         return result
 
-    @staticmethod
-    def _masked_periods(mask):
-        """Yield the (start, end) of each longest period in which the mask
-        is truthy, however many measurements the mask has in it.
+    def _stretches(self, start, end, mask):
+        """Yield (t0, t1, counts) for the longest stretches of [start, end)
+        in which `mask` is truthy (counts is True) or UNKNOWN (counts is
+        UNKNOWN). Without a mask, that's all of it.
 
         """
-        period = None
-        for t0, t1, _ in mask.iterperiods(value=_is_truthy):
-            if period is not None and period[1] == t0:
-                period = period[0], t1
-            else:
-                if period is not None:
-                    yield period
-                period = t0, t1
-        if period is not None:
-            yield period
+        if mask is None:
+            yield start, end, True
+            return
+
+        stretch = None
+        for t0, t1, value in mask._iterperiods(start, end):
+            counts = UNKNOWN if value is UNKNOWN else bool(value)
+            if (
+                stretch is not None
+                and stretch[1] == t0
+                and stretch[2] is counts
+            ):
+                stretch = (stretch[0], t1, counts)
+                continue
+            if stretch is not None and stretch[2] is not False:
+                yield stretch
+            stretch = (t0, t1, counts)
+        if stretch is not None and stretch[2] is not False:
+            yield stretch
+
+    def _masked_periods(self, name, start, end, mask):
+        """Yield (t0, t1) of each stretch in which the mask is truthy,
+        and raise if it's UNKNOWN.
+
+        """
+        for t0, t1, counts in self._stretches(start, end, mask):
+            if counts is UNKNOWN:
+                raise _unknown_mask_error(name, t0, t1)
+            yield t0, t1
+
+    def _finite_masked_periods(self, name, start, end, mask, call):
+        """The same, but raise if any of them is infinite."""
+        result = list(self._masked_periods(name, start, end, mask))
+        for t0, t1 in result:
+            if infinity.is_infinite(t0) or infinity.is_infinite(t1):
+                raise _no_answer_error(name, start, end, call)
+        return result
+
+    def _weighted_periods(  # noqa: C901
+        self,
+        name,
+        call,
+        start=None,
+        end=None,
+        mask=None,
+        unknown="raise",
+        interpolate="previous",
+        finite=True,
+    ):
+        """List of (t0, t1, value) for each period that counts, with
+        `unknown` applied: UNKNOWN is left out if "exclude", and can only
+        be one of the values if "propagate".
+
+        """
+        _check_unknown_option(unknown)
+        if interpolate not in ("previous", "linear"):
+            # raises the error for an unknown method
+            self.get(0, interpolate=interpolate)
+
+        ts = self._in_real_time()
+        if mask is not None:
+            mask = mask._in_real_time()
+        start, end = ts._check_span(
+            utils.real_time(start), utils.real_time(end)
+        )
+
+        periods = []
+        for s0, s1, counts in ts._stretches(start, end, mask):
+            if counts is UNKNOWN:
+                periods.append((s0, s1, UNKNOWN))
+                continue
+            for t0, t1, value in ts._iterperiods(s0, s1):
+                if interpolate == "linear":
+                    value = ts._average_linear(t0, t1)
+                periods.append((t0, t1, value))
+
+        if unknown == "exclude":
+            periods = [p for p in periods if p[2] is not UNKNOWN]
+
+        if finite and any(
+            infinity.is_infinite(t0) or infinity.is_infinite(t1)
+            for t0, t1, _ in periods
+        ):
+            raise _no_answer_error(name, start, end, call)
+
+        if unknown == "raise":
+            unknown_periods = [p for p in periods if p[2] is UNKNOWN]
+            if unknown_periods:
+                raise _unknown_error(
+                    name, start, end, unknown_periods, call, mask is not None
+                )
+
+        return periods
 
     def _check_regularization(self, start, end, sampling_period=None):
         # only do these checks if sampling period is given
@@ -845,12 +1153,11 @@ class TimeSeries:
             sampling_period: The time between samples, in seconds if
                 the times are datetimes and this is a number.
 
-            start (optional): Time of the first sample. By default, the
-                first time point will be used.
-
-            end (optional): No samples are taken after this time, but
-                there can be one at exactly this time. By default, the
-                last time point will be used.
+            start, end: The time of the first sample, and the time after
+                which there are no samples (there can be one at exactly
+                `end`). Both are needed, unless a mask is truthy for only
+                a finite time. To sample from the first to the last
+                measurement: `ts.sample(period, **ts.measured_span())`.
 
             interpolate (str, optional): "previous" (default) or
                 "linear", see `get`.
@@ -863,16 +1170,30 @@ class TimeSeries:
 
             A list of (time, value) pairs.
 
+            >>> ts = TimeSeries({0: 1, 5: 2})
+            >>> ts.sample(2, 0, 6)
+            [(0, 1), (2, 1), (4, 1), (6, 2)]
+
         """
+        call = "ts.sample(period, {})"
         ts = self._in_real_time()
         zone = self._time_zone(start, mask, end)
-        start, end, mask = ts._check_boundaries(start, end, mask=mask)
-
-        self._check_regularization(start, end, sampling_period)
+        if mask is None:
+            self._check_finite_span("sample", start, end, call)
+        else:
+            mask = mask._in_real_time()
+        start, end = ts._check_span(
+            utils.real_time(start), utils.real_time(end)
+        )
+        stretches = ts._finite_masked_periods("sample", start, end, mask, call)
+        if stretches:
+            self._check_regularization(
+                stretches[0][0], stretches[-1][1], sampling_period
+            )
 
         times = [
             time
-            for t0, t1 in self._masked_periods(mask)
+            for t0, t1 in stretches
             for time in self._regular_times(t0, t1, sampling_period)
         ]
         if interpolate == "previous":
@@ -930,22 +1251,38 @@ class TimeSeries:
         end=None,
         idx=None,
         operation="mean",
+        unknown="raise",
     ):
-        """Sampling on intervals by using some operation (mean,max,min).
+        """The time-weighted mean, the largest or the smallest value in
+        each of a series of intervals, as a pandas Series.
 
-        It can be called either with sampling_period, [start], [end]
-        or with a idx as a DateTimeIndex.
+        Give either `sampling_period`, `start` and `end`, or `idx`, a
+        pandas DatetimeIndex with the times between the intervals.
 
-        The returing pandas.Series will be indexed either on
-        pandas.date_range(start,end,freq=sampling_period) or on idx.
+        Args:
 
-        :param sampling_period: the sampling period
-        :param start: the start time of the sampling
-        :param end: the end time of the sampling
-        :param idx: a DateTimeIndex with the start times of the intervals
-        :param operation: "mean", "max" or "min"
-        :return: a pandas Series with the Trace sampled
+            sampling_period: The length of each interval.
+
+            start, end: The start of the first interval and the end of
+                the last. To use the time from the first to the last
+                measurement: `**ts.measured_span()`.
+
+            idx: A pandas DatetimeIndex with the start of each interval,
+                and the end of the last one.
+
+            operation: "mean", "max" or "min".
+
+            unknown: What to do with time in an interval at which the
+                value is UNKNOWN: "raise" (default), "exclude" it, or
+                "propagate", so that the result for that interval is
+                UNKNOWN.
+
+        Returns:
+
+            A pandas Series, indexed by the start of each interval.
+
         """
+        _check_unknown_option(unknown)
 
         try:
             import pandas as pd
@@ -963,9 +1300,14 @@ class TimeSeries:
                 ),
                 default=self.default,
             )
-            return by_midnight.sample_interval(idx=idx, operation=operation)
+            return by_midnight.sample_interval(
+                idx=idx, operation=operation, unknown=unknown
+            )
 
         if idx is None:
+            self._check_finite_span(
+                "sample_interval", start, end, "ts.sample_interval(period, {})"
+            )
             zone = self._time_zone(start)
             start, end = self._in_real_time()._check_span(
                 utils.real_time(start), utils.real_time(end)
@@ -1019,6 +1361,7 @@ class TimeSeries:
             # go through the periods in this interval, and stay at the last
             # one if it goes on in the next interval
             weighted = []
+            is_unknown = False
             time = edge0
             while time < edge1:
                 value = values[index]
@@ -1027,10 +1370,24 @@ class TimeSeries:
                     index += 1
                 else:
                     next_time = edge1
-                if value is not None and next_time > time:
-                    weighted.append((value, next_time - time))
+                if next_time > time:
+                    if value is not UNKNOWN:
+                        weighted.append((value, next_time - time))
+                    elif unknown == "raise":
+                        msg = (
+                            "sample_interval(): the value is UNKNOWN in the "
+                            f"interval that starts at {idx[len(result)]}.\n"
+                            '  To leave the unknown time out:  unknown="exclude"\n'
+                            '  To get UNKNOWN for that interval:  unknown="propagate"'
+                        )
+                        raise ValueError(msg)
+                    else:
+                        is_unknown = unknown == "propagate"
                 time = max(time, next_time)
-            result.append(function(weighted) if weighted else float("nan"))
+            if is_unknown or not weighted:
+                result.append(UNKNOWN)
+            else:
+                result.append(function(weighted))
 
         return pd.Series(result, index=idx[:-1], name=1)
 
@@ -1042,6 +1399,7 @@ class TimeSeries:
         end=None,
         placement="center",
         pandas=False,
+        unknown="raise",
     ):
         """Averaging over regular intervals.
 
@@ -1050,10 +1408,19 @@ class TimeSeries:
         the window ("center"), at the start ("left") or at the end
         ("right"), depending on `placement`.
 
+        `start` and `end` are needed: to use the time from the first to
+        the last measurement, `**ts.measured_span()`. A window can go
+        outside of them, and `unknown` says what to do with time in a
+        window at which the value is UNKNOWN, as for `mean`.
+
         """
         if placement not in ("center", "left", "right"):
             msg = f'unknown placement "{placement}"'
             raise ValueError(msg)
+        _check_unknown_option(unknown)
+        self._check_finite_span(
+            "moving_average", start, end, "ts.moving_average(period, {})"
+        )
 
         ts = self._in_real_time()
         zone = self._time_zone(start)
@@ -1086,7 +1453,13 @@ class TimeSeries:
             window_end = _minus(current_time, before - window)
 
             # calculate mean over window and add (t, v) tuple to list
-            mean = ts.mean(window_start, window_end)
+            mean = ts._distribution(
+                "moving_average",
+                "ts.moving_average(period, ..., {})",
+                window_start,
+                window_end,
+                unknown=unknown,
+            ).mean()
             if isinstance(mean, Fraction):
                 mean = float(mean)
             result.append((utils.to_zone(current_time, zone), mean))
@@ -1127,6 +1500,7 @@ class TimeSeries:
         mask=None,
         smaller=None,
         transform="distribution",
+        unknown="raise",
     ):
         """Divide the time between `start` and `end` in bins, and calculate
         something for each.
@@ -1140,15 +1514,15 @@ class TimeSeries:
                 starts at `start`, rounded down with
                 `utils.datetime_floor`.
 
-            start (optional): Time before this isn't counted. By
-                default, the first time point will be used.
-
-            end (optional): Time from here on isn't counted, so that the
-                last bin can be a partial one. By default, the last time
-                point will be used.
+            start, end: Time before `start` and from `end` on isn't
+                counted, so that the first and last bins can be partial
+                ones. Both are needed, unless the mask gives them: to use
+                the time from the first to the last measurement,
+                `**ts.measured_span()`.
 
             mask (:obj:`TimeSeries`, optional): Only count the time when
-                the mask is truthy.
+                the mask is truthy. Without `start` or `end`, the bins go
+                from where the mask first counts to where it last does.
 
             smaller (optional): Result of an earlier call with smaller
                 bins. Add up those instead of starting from the data.
@@ -1158,17 +1532,14 @@ class TimeSeries:
             transform (str): Name of the method to use for each bin:
                 "distribution" (default), "n_points" or "mean".
 
+            unknown: What to do with time at which the value is UNKNOWN,
+                as for `distribution`.
+
         Returns:
 
             A :obj:`SortedDict` from the start of each bin to its result.
 
         """
-        if mask is not None and mask.is_empty():
-            return SortedDict()
-
-        if start is not None and utils.real_time(start) == utils.real_time(end):
-            return SortedDict()
-
         # use smaller if available
         if smaller:
             if transform == "mean":
@@ -1185,20 +1556,34 @@ class TimeSeries:
                 smaller, lambda x: bins[bisect.bisect_right(bins, x) - 1]
             )
 
-        ts = self._in_real_time()
-        zone = self._time_zone(start, mask, end)
-        start, end, mask = ts._check_boundaries(start, end, mask=mask)
-        if infinity.is_infinite(start) or infinity.is_infinite(end):
-            msg = "start and end must be finite"
-            raise ValueError(msg)
-        if start == end:
+        if mask is not None and (start is None or end is None):
+            # the bins go from where the mask first counts to where it last
+            # does, which is finite or there's no answer
+            counted = list(self._stretches(-infinity.inf, infinity.inf, mask))
+            if not counted:
+                return SortedDict()
+            start = counted[0][0] if start is None else start
+            end = counted[-1][1] if end is None else end
+        self._check_finite_span("bin", start, end, "ts.bin(unit, {})")
+        if utils.real_time(start) == utils.real_time(end):
             return SortedDict()
+
+        ts = self._in_real_time()
+        zone = self._time_zone(start)
+        start, end = ts._check_span(
+            utils.real_time(start), utils.real_time(end)
+        )
         # the first and last bin can be partly outside of start and end
-        mask = mask & self._span_mask(start, end)
+        span = TimeSeries({start: True, end: False}, default=False)
+        mask = span if mask is None else mask._in_real_time() & span
 
         function = getattr(ts, transform)
-        # the mean has no total to normalize by
-        kwargs = {} if transform == "mean" else {"normalized": False}
+        kwargs = {"mask": mask}
+        if transform != "mean":
+            # the mean has no total to normalize by
+            kwargs["normalized"] = False
+        if transform != "n_points":
+            kwargs["unknown"] = unknown
 
         first = utils.floor_same_type(
             utils.to_zone(start, zone), unit=unit, n_units=n_units
@@ -1208,21 +1593,51 @@ class TimeSeries:
         result = SortedDict()
         for bin_start, bin_end in utils.pairwise(bins):
             result[bin_start] = function(
-                utils.real_time(bin_start),
-                utils.real_time(bin_end),
-                mask=mask,
-                **kwargs,
+                utils.real_time(bin_start), utils.real_time(bin_end), **kwargs
             )
 
         return result
 
-    def mean(self, start=None, end=None, mask=None, interpolate="previous"):
-        """This calculated the average value of the time series over the given
-        time range from `start` to `end`, when `mask` is truthy.
+    def mean(
+        self,
+        start=None,
+        end=None,
+        mask=None,
+        interpolate="previous",
+        unknown="raise",
+    ):
+        """The time-weighted average of the value from `start` to `end`,
+        where `mask` is truthy.
+
+        A mean over an infinite time has no answer, so give `start` and
+        `end`, or a mask that is truthy for a finite time. For the time
+        from the first to the last measurement, use
+        `ts.mean(**ts.measured_span())`.
+
+        Args:
+
+            unknown: What to do if the value is UNKNOWN for some of the
+                time: "raise" (default), "exclude" that time, or
+                "propagate", so that the mean is UNKNOWN. Time at which
+                the mask is UNKNOWN counts as unknown time too.
+
+            >>> ts = TimeSeries({0: 1, 10: 2})
+            >>> ts.mean(0, 20)
+            1.5
+            >>> ts.mean(-10, 20, unknown="exclude")
+            1.5
+
+        If there's no known time left, the mean is UNKNOWN.
 
         """
-        return self.distribution(
-            start=start, end=end, mask=mask, interpolate=interpolate
+        return self._distribution(
+            "mean",
+            "ts.mean({})",
+            start,
+            end,
+            mask=mask,
+            interpolate=interpolate,
+            unknown=unknown,
         ).mean()
 
     def distribution(
@@ -1232,26 +1647,24 @@ class TimeSeries:
         normalized=True,
         mask=None,
         interpolate="previous",
+        unknown="raise",
     ):
         """Calculate the distribution of values over the given time range from
         `start` to `end`.
 
         Args:
 
-            start (orderable, optional): The lower time bound of
-                when to calculate the distribution. By default, the
-                first time point will be used.
-
-            end (orderable, optional): The upper time bound of
-                when to calculate the distribution. By default, the
-                last time point will be used.
+            start, end: The time range, `start` included and `end` not.
+                It has to be finite, unless a mask is truthy for only a
+                finite time. For the time from the first to the last
+                measurement, use `ts.distribution(**ts.measured_span())`.
 
             normalized (bool): If True, distribution will sum to
                 one. If False and the time values of the TimeSeries
                 are datetimes, the units will be seconds.
 
-            mask (:obj:`TimeSeries`, optional): A domain on which to
-                calculate the distribution.
+            mask (:obj:`TimeSeries`, optional): Only count the time at
+                which the mask is truthy.
 
             interpolate (str, optional): Method for interpolating
                 between measurement points: either "previous"
@@ -1262,35 +1675,111 @@ class TimeSeries:
                 histogram will be exact, but higher moments (variance)
                 will be approximate.
 
+            unknown: What to do if the value (or the mask) is UNKNOWN for
+                some of the time: "raise" (default), "exclude" that time,
+                or "propagate", so that UNKNOWN is one of the values.
+
         Returns:
 
             :obj:`Histogram` with the results.
 
         """
+        return self._distribution(
+            "distribution",
+            "ts.distribution({})",
+            start,
+            end,
+            normalized=normalized,
+            mask=mask,
+            interpolate=interpolate,
+            unknown=unknown,
+        )
 
-        ts = self._in_real_time()
-        start, end, mask = ts._check_boundaries(start, end, mask=mask)
-
-        if interpolate not in ("previous", "linear"):
-            # raises the error for an unknown method
-            self.get(start, interpolate=interpolate)
-
+    def _distribution(
+        self,
+        name,
+        call,
+        start,
+        end,
+        normalized=True,
+        mask=None,
+        interpolate="previous",
+        unknown="raise",
+    ):
+        periods = self._weighted_periods(
+            name,
+            call,
+            start,
+            end,
+            mask=mask,
+            unknown=unknown,
+            interpolate=interpolate,
+        )
         counter = histogram.Histogram()
-        for i_start, i_end in self._masked_periods(mask):
-            for t0, t1, value in ts.iterperiods(i_start, i_end):
-                duration = utils.duration_to_number(
-                    _minus(t1, t0),
-                    units="seconds",
-                )
-                if interpolate == "linear":
-                    value = ts._average_linear(t0, t1)
-                counter[value] += duration
+        for t0, t1, value in periods:
+            counter[value] += utils.duration_to_number(
+                _minus(t1, t0), units="seconds"
+            )
 
         # divide by total duration if result needs to be normalized
         if normalized:
             return counter.normalized()
         else:
             return counter
+
+    def all(self, start=None, end=None, unknown="raise"):
+        """Whether the value is truthy at all times from `start` to `end`.
+        Leaving them out means all time, so the default counts too.
+
+        Args:
+
+            unknown: What to do if the value is UNKNOWN for some of the
+                time: "raise" (default), "exclude" that time, or
+                "propagate". Then the answer is False if the value is
+                falsy at some time, and otherwise UNKNOWN.
+
+            >>> ts = TimeSeries({0: True, 5: False, 8: True})
+            >>> ts.all(0, 5)
+            True
+            >>> ts.all(0, 10)
+            False
+
+        """
+        return self._all_or_any("all", start, end, unknown)
+
+    def any(self, start=None, end=None, unknown="raise"):
+        """Whether the value is truthy at some time from `start` to `end`.
+        Leaving them out means all time, so the default counts too.
+
+        Args:
+
+            unknown: What to do if the value is UNKNOWN for some of the
+                time: "raise" (default), "exclude" that time, or
+                "propagate". Then the answer is True if the value is
+                truthy at some time, and otherwise UNKNOWN.
+
+            >>> ts = TimeSeries({0: False, 5: True, 8: False}, default=False)
+            >>> ts.any()
+            True
+            >>> ts.any(0, 5)
+            False
+
+        """
+        return self._all_or_any("any", start, end, unknown)
+
+    def _all_or_any(self, name, start, end, unknown):
+        periods = self._weighted_periods(
+            name, f"ts.{name}({{}})", start, end, unknown=unknown, finite=False
+        )
+        # `all` stops at a falsy value, `any` at a truthy one
+        stop = name == "any"
+        has_unknown = False
+        for _, _, value in periods:
+            if value is UNKNOWN:
+                has_unknown = True
+            elif bool(value) is stop:
+                return stop
+        return UNKNOWN if has_unknown else not stop
 
     def _average_linear(self, t0, t1):
         """Average value from t0 to t1 with linear interpolation. There
@@ -1312,44 +1801,39 @@ class TimeSeries:
 
     def n_points(
         self,
-        start=-infinity.inf,
-        end=+infinity.inf,
+        start=None,
+        end=None,
         mask=None,
         include_start=True,
         include_end=False,
         normalized=False,
     ):
-        """Calculate the number of points over the given time range from
-        `start` to `end`.
+        """The number of measurements from `start` to `end`, where `mask`
+        is truthy. Leaving out `start` or `end` means from the beginning or
+        to the end of time.
 
         Args:
 
-            start (orderable, optional): The lower time bound of when
-                to calculate the distribution. By default, start is
-                -infinity.
+            include_start, include_end (bool): Whether to count a
+                measurement at exactly the start or the end of each
+                stretch of time that counts.
 
-            end (orderable, optional): The upper time bound of when to
-                calculate the distribution. By default, the end is
-                +infinity.
-
-            mask (:obj:`TimeSeries`, optional): A
-                domain on which to calculate the distribution.
+            normalized (bool): Divide by the number of measurements.
 
         Returns:
 
              `int` with the result
 
         """
-        # just go ahead and return 0 if we already know it regardless
-        # of boundaries
-        if not self.n_measurements():
-            return 0
-
         ts = self._in_real_time()
-        start, end, mask = ts._check_boundaries(start, end, mask=mask)
+        if mask is not None:
+            mask = mask._in_real_time()
+        start, end = ts._check_span(
+            utils.real_time(start), utils.real_time(end)
+        )
 
         count = 0
-        for i_start, i_end in self._masked_periods(mask):
+        for i_start, i_end in ts._masked_periods("n_points", start, end, mask):
             end_count = (
                 ts._d.bisect_right(i_end)
                 if include_end
@@ -1364,7 +1848,7 @@ class TimeSeries:
 
             count += end_count - start_count
 
-        if normalized:
+        if normalized and count:
             count /= self.n_measurements()
 
         return count
@@ -1443,30 +1927,66 @@ class TimeSeries:
             yield previous_t, list(state)
 
     @classmethod
-    def merge(cls, ts_list, compact=True, operation=None):
-        """Iterate through several time series in order, yielding (time,
-        `value`) where `value` is the either the list of each
-        individual TimeSeries in the list at time t (in the same order
-        as in ts_list) or the result of the optional `operation` on
-        that list of values.
+    def merge(cls, ts_list, compact=False, operation=None, unknown="propagate"):
+        """A TimeSeries whose value at each time is the list of the values
+        of the series in `ts_list` at that time, or `operation` of that
+        list. That includes the default. It has a measurement at each time
+        that any of them has one.
+
+        Args:
+
+            compact (bool): If True, leave out measurements that only
+                repeat the value before them.
+
+            operation (optional): A function of the list of values.
+
+            unknown: What to do at a time at which one of the values is
+                UNKNOWN: "propagate" (default), so that the result is
+                UNKNOWN without calling `operation`; "exclude", so that
+                `operation` gets the known values, and the result is
+                UNKNOWN only if none is known; or "raise".
+
+            >>> a = TimeSeries({0: 1, 5: UNKNOWN})
+            >>> b = TimeSeries({0: 2, 3: 4})
+            >>> TimeSeries.merge([a, b], operation=sum)
+            TimeSeries({0: 3, 3: 5, 5: UNKNOWN})
+            >>> TimeSeries.merge([a, b], operation=sum, unknown="exclude")
+            TimeSeries({0: 3, 3: 5, 5: 4})
+
         """
+        _check_unknown_option(unknown)
         # this goes through the list twice, so make sure that's possible
         ts_list = list(ts_list)
 
-        # If operation is not given then the default is the list
-        # of defaults of all time series
-        # If operation is given, then the default is the result of
-        # the operation over the list of all defaults, or None if that's
-        # not possible
-        default = [ts.default for ts in ts_list]
-        if operation:
-            default = _function_of_defaults(operation, default, default)
+        def combine(values, time=None):
+            if operation is None:
+                return values
+            known = [value for value in values if value is not UNKNOWN]
+            if len(known) == len(values):
+                return operation(values)
+            if unknown == "raise":
+                when = (
+                    "before the first measurement"
+                    if time is None
+                    else (f"at {time!r}")
+                )
+                msg = (
+                    f"merge(): a value is UNKNOWN {when}.\n"
+                    '  To leave it out:  unknown="exclude"\n'
+                    '  To get UNKNOWN there:  unknown="propagate"'
+                )
+                raise ValueError(msg)
+            if unknown == "propagate" or not known:
+                return UNKNOWN
+            return operation(known)
+
+        default = combine([ts.default for ts in ts_list])
 
         data = {}
-        previous = None
+        previous = default
         for t, merged in cls.iter_merge(ts_list):
-            value = merged if operation is None else operation(merged)
-            if data and compact and utils.is_same(previous, value):
+            value = combine(merged, t)
+            if compact and _same_value(previous, value):
                 continue
             data[t] = previous = value
         return cls(data, default=default)
@@ -1551,7 +2071,7 @@ class TimeSeries:
         time_transform=None,
         value_transform=None,
         skip_header=True,
-        default=None,
+        default=UNKNOWN,
         delimiter=",",
     ):
         """Load time series data from a CSV file.
@@ -1621,7 +2141,7 @@ class TimeSeries:
         value_key="value",
         time_transform=None,
         value_transform=None,
-        default=None,
+        default=UNKNOWN,
     ):
         """Load time series data from a JSON file or string.
 
@@ -1752,11 +2272,22 @@ class TimeSeries:
         if value_transform is None:
             value_transform = lambda v: v
 
+        def json_value(value):
+            value = utils.plain(value_transform(value))
+            if value is UNKNOWN:
+                msg = (
+                    "JSON has no UNKNOWN. Choose what to write for it with "
+                    "value_transform, for example "
+                    "value_transform=lambda v: None if v is UNKNOWN else v"
+                )
+                raise TypeError(msg)
+            return value
+
         # Create the JSON data structure
         if dict_format:
             # Dictionary format: {"t1": v1, "t2": v2, ...}
             data = {
-                utils.plain(time_transform(t)): utils.plain(value_transform(v))
+                utils.plain(time_transform(t)): json_value(v)
                 for t, v in self.items()
             }
         else:
@@ -1764,7 +2295,7 @@ class TimeSeries:
             data = [
                 {
                     "time": utils.plain(time_transform(t)),
-                    "value": utils.plain(value_transform(v)),
+                    "value": json_value(v),
                 }
                 for t, v in self.items()
             ]
@@ -1776,130 +2307,174 @@ class TimeSeries:
         else:
             return json.dumps(data, indent=2)
 
-    def operation(self, other, function, default=NotGiven):
-        """Calculate "elementwise" operation either between this TimeSeries
-        and another one, i.e.
+    def operation(self, other, function, default=NotGiven, compact=False):
+        """A new TimeSeries whose value at each time is `function` of the
+        values of this series and `other` at that time:
 
-        operation(t) = function(self(t), other(t))
+            result(t) = function(self(t), other(t))
 
-        or between this timeseries and a constant:
+        `other` is another TimeSeries or a constant, which is the same as
+        a TimeSeries with that value at all times and no measurements. The
+        result has a measurement at each time that either has one, so with
+        a constant at the same times as this series.
 
-        operation(t) = function(self(t), other)
+        The defaults are values too: the default of the result is
+        `function` of the defaults, unless `default` is given.
 
-        If it's another time series, the measurement times in the
-        resulting TimeSeries will be the union of the sets of
-        measurement times of the input time series. If it's a
-        constant, the measurement times will not change.
+        Where either value is UNKNOWN, the result is UNKNOWN and `function`
+        isn't called. If `function` raises an error, so does this.
 
-        A constant is shorthand for a TimeSeries that only has a
-        default.
+        Args:
 
-        The default is the value before the first measurement, so the
-        same function is used on the defaults. If that fails because one
-        of them is None, the default of the result is None. Set `default`
-        to use something else.
+            compact (bool): If True, leave out measurements that only
+                repeat the value before them.
 
         """
+        return self._operation(
+            other, _carry_unknown(function), default=default, compact=compact
+        )
+
+    def _operation(self, other, function, default=NotGiven, compact=False):
+        """`operation` with a function that handles UNKNOWN itself."""
+        _check_constant(other)
+        is_series = isinstance(other, TimeSeries)
 
         if default is NotGiven:
-            other_default = (
-                other.default if isinstance(other, TimeSeries) else other
-            )
-            default = _function_of_defaults(
-                function,
-                [self.default, other_default],
-                self.default,
-                other_default,
-            )
+            other_default = other.default if is_series else other
+            default = function(self.default, other_default)
 
-        if isinstance(other, TimeSeries):
+        if is_series:
             data = {time: function(value, other[time]) for time, value in self}
             for time, value in other:
                 if time not in data:
                     data[time] = function(self[time], value)
         else:
             data = {time: function(value, other) for time, value in self}
-        return TimeSeries(data, default=default)
+        result = TimeSeries(data, default=default)
+        if compact:
+            result.compact()
+        return result
 
-    def to_bool(self, invert=False, default=NotGiven):
-        """Return the truth value of each element.
+    def _unary(self, function, compact=False):
+        return self.operation(None, lambda x, _: function(x), compact=compact)
 
+    def to_bool(self, invert=False, default=NotGiven, compact=False):
+        """The truth value of the value at each time, or the opposite if
+        `invert`. UNKNOWN stays UNKNOWN.
+
+            >>> TimeSeries({0: 0, 1: None, 2: "a", 3: UNKNOWN}).to_bool()
+            TimeSeries({0: False, 1: False, 2: True, 3: UNKNOWN})
 
         Args:
 
-            invert: opposite truth values
-
             default: If default is not explicitly given, convert it
              like the values
-
-        None means "not known" rather than "false", so it stays None.
 
         Returns:
 
             :obj:`TimeSeries` with the results.
 
         """
+        return self.operation(
+            None,
+            lambda x, _: bool(x) != invert,
+            default=default,
+            compact=compact,
+        )
 
-        def function(x, y):
-            if x is None:
-                return None
-            return bool(x) != invert
-
-        return self.operation(None, function, default=default)
-
-    def threshold(self, value, inclusive=False):
-        """Return True if > than treshold value (or >= threshold value if
-        inclusive=True).
+    def threshold(self, value, inclusive=False, compact=False):
+        """True where the value is > `value`, or >= if `inclusive`. The
+        same as `ts > value` or `ts >= value`.
 
         """
-
         function = operator.ge if inclusive else operator.gt
-        return self.operation(value, operations.unknown_if_none(function))
+        return self.operation(value, function, compact=compact)
+
+    def eq(self, other, tolerance=None, compact=False):
+        """Time by time, whether the value is the same as that of `other`,
+        a series or a constant. With `tolerance`, numbers that are at most
+        that far apart count as the same. UNKNOWN where either is UNKNOWN.
+
+        This is the time-by-time version of `==`, which compares two
+        series as a whole: see `__eq__` and `equals`.
+
+            >>> a = TimeSeries({0: 1, 5: 2}, default=0)
+            >>> a.eq(TimeSeries({0: 1, 3: 3}, default=0))
+            TimeSeries({0: True, 3: False, 5: False}, default=True)
+
+        """
+        return self.operation(
+            other, lambda x, y: _same_value(x, y, tolerance), compact=compact
+        )
+
+    def ne(self, other, tolerance=None, compact=False):
+        """Time by time, whether the value is not the same as that of
+        `other`: the opposite of `eq`.
+
+        """
+        return self.operation(
+            other,
+            lambda x, y: not _same_value(x, y, tolerance),
+            compact=compact,
+        )
+
+    def lt(self, other, compact=False):
+        """Time by time, `value < other`. The same as `ts < other`."""
+        return self.operation(other, operator.lt, compact=compact)
+
+    def le(self, other, compact=False):
+        """Time by time, `value <= other`. The same as `ts <= other`."""
+        return self.operation(other, operator.le, compact=compact)
+
+    def gt(self, other, compact=False):
+        """Time by time, `value > other`. The same as `ts > other`."""
+        return self.operation(other, operator.gt, compact=compact)
+
+    def ge(self, other, compact=False):
+        """Time by time, `value >= other`. The same as `ts >= other`."""
+        return self.operation(other, operator.ge, compact=compact)
 
     def _arithmetic(self, function, other):
-        """Do arithmetic with another time series or a constant. The
-        result is None whenever one of the two is None.
-
-        """
-        return self.operation(other, operations.unknown_if_none(function))
+        """Do arithmetic with another time series or a constant."""
+        return self.operation(other, function)
 
     def _reflected(self, function, other):
         """Like _arithmetic, with the constant on the left."""
         return self._arithmetic(lambda x, y: function(y, x), other)
 
-    def sum(self, other):
-        """sum(x, y) = x(t) + y(t).
+    def sum(self, other, compact=False):
+        """sum(t) = self(t) + other(t)."""
+        return self.operation(other, operator.add, compact=compact)
 
-        To count None as nothing instead, use `merge` with
-        `operation=traces.operations.ignorant_sum`.
+    def difference(self, other, compact=False):
+        """difference(t) = self(t) - other(t)."""
+        return self.operation(other, operator.sub, compact=compact)
+
+    def multiply(self, other, compact=False):
+        """multiply(t) = self(t) * other(t)."""
+        return self.operation(other, operator.mul, compact=compact)
+
+    def logical_and(self, other, compact=False):
+        """logical_and(t) = self(t) and other(t). Where one of them is
+        UNKNOWN, the result is UNKNOWN only if it depends on it: `False &
+        UNKNOWN` is False.
 
         """
-        if not isinstance(other, TimeSeries):
-            return self._arithmetic(operator.add, other)
-        add = operations.unknown_if_none(operator.add)
-        return TimeSeries.merge(
-            [self, other], operation=lambda values: add(*values)
+        return self._operation(other, _and, compact=compact)
+
+    def logical_or(self, other, compact=False):
+        """logical_or(t) = self(t) or other(t). Where one of them is
+        UNKNOWN, the result is UNKNOWN only if it depends on it: `True |
+        UNKNOWN` is True.
+
+        """
+        return self._operation(other, _or, compact=compact)
+
+    def logical_xor(self, other, compact=False):
+        """logical_xor(t) = bool(self(t)) ^ bool(other(t))."""
+        return self.operation(
+            other, lambda x, y: bool(x) ^ bool(y), compact=compact
         )
-
-    def difference(self, other):
-        """difference(x, y) = x(t) - y(t)."""
-        return self._arithmetic(operator.sub, other)
-
-    def multiply(self, other):
-        """mul(t) = self(t) * other(t)."""
-        return self._arithmetic(operator.mul, other)
-
-    def logical_and(self, other):
-        """logical_and(t) = self(t) and other(t)."""
-        return self.operation(other, lambda x, y: x and y)
-
-    def logical_or(self, other):
-        """logical_or(t) = self(t) or other(t)."""
-        return self.operation(other, lambda x, y: x or y)
-
-    def logical_xor(self, other):
-        """logical_xor(t) = self(t) ^ other(t)."""
-        return self._arithmetic(lambda x, y: bool(x) ^ bool(y), other)
 
     @staticmethod
     def _check_no_step(interval):
@@ -1992,15 +2567,15 @@ class TimeSeries:
 
     def __neg__(self):
         """Allow -a syntax"""
-        return self._arithmetic(lambda x, _: -x, 0)
+        return self._unary(operator.neg)
 
     def __pos__(self):
         """Allow +a syntax"""
-        return self._arithmetic(lambda x, _: +x, 0)
+        return self._unary(operator.pos)
 
     def __abs__(self):
         """Allow abs(a) syntax"""
-        return self._arithmetic(lambda x, _: abs(x), 0)
+        return self._unary(abs)
 
     def __and__(self, other):
         """Allow a & b syntax"""
@@ -2008,7 +2583,7 @@ class TimeSeries:
 
     def __rand__(self, other):
         """Allow True & a syntax"""
-        return self.operation(other, lambda x, y: y and x)
+        return self._operation(other, lambda x, y: _and(y, x))
 
     def __or__(self, other):
         """Allow a | b syntax"""
@@ -2016,7 +2591,7 @@ class TimeSeries:
 
     def __ror__(self, other):
         """Allow False | a syntax"""
-        return self.operation(other, lambda x, y: y or x)
+        return self._operation(other, lambda x, y: _or(y, x))
 
     def __xor__(self, other):
         """Allow a ^ b syntax"""
@@ -2028,7 +2603,31 @@ class TimeSeries:
         """Allow ~a syntax"""
         return self.to_bool(invert=True)
 
+    def __lt__(self, other):
+        """Time by time, `a < b`."""
+        return self.lt(other)
+
+    def __le__(self, other):
+        """Time by time, `a <= b`."""
+        return self.le(other)
+
+    def __gt__(self, other):
+        """Time by time, `a > b`."""
+        return self.gt(other)
+
+    def __ge__(self, other):
+        """Time by time, `a >= b`."""
+        return self.ge(other)
+
     def __eq__(self, other):
+        """`a == b`: whether two series have the same default and the same
+        measurements, at the same times with the same values. So if it's
+        True, nothing can tell them apart.
+
+        To compare only the values over time, use `a.equals(b)`, and for
+        a series of True and False at each time, `a.eq(b)`.
+
+        """
         if not isinstance(other, TimeSeries):
             return NotImplemented
         # compare as part of a list, which is how the values are compared
@@ -2040,7 +2639,9 @@ class TimeSeries:
             # some of the values are arrays or pandas.NA
             return utils.is_same(mine, others)
 
-    def equals(self, other, start=None, end=None):
+    __hash__ = None
+
+    def equals(self, other, start=None, end=None, tolerance=None):
         """Whether two time series have the same value at all times from
         `start` up to, but not including, `end`.
 
@@ -2055,8 +2656,13 @@ class TimeSeries:
             end (optional): Only compare before this time. By default,
                 compare until the end of time.
 
+            tolerance (optional): Numbers that are at most this far
+                apart count as the same.
+
         Unlike `==`, this doesn't look at when the measurements are: an
         extra measurement that repeats the value makes no difference.
+        This asks whether two series say the same thing, so UNKNOWN is
+        the same as UNKNOWN.
 
             >>> a = TimeSeries({0: 1, 5: 2}, default=0)
             >>> b = TimeSeries({0: 1, 3: 1, 5: 2})
@@ -2069,10 +2675,10 @@ class TimeSeries:
         if not isinstance(other, TimeSeries):
             msg = f"can only compare with a TimeSeries, got {other!r}"
             raise TypeError(msg)
-        start, end = self._check_span(start, end, allow_infinite=True)
+        start, end = self._check_span(start, end)
 
         def values_differ(time):
-            return not utils.is_same(self[time], other[time])
+            return not _same_value(self[time], other[time], tolerance)
 
         return not values_differ(start) and not any(
             values_differ(time)
@@ -2082,40 +2688,15 @@ class TimeSeries:
             )
         )
 
-    def _check_boundary(self, value, allow_infinite, lower_or_upper):
-        if lower_or_upper == "lower":
-            infinity_value = -infinity.inf
-            method_name = "first_key"
-        elif lower_or_upper == "upper":
-            infinity_value = infinity.inf
-            method_name = "last_key"
-        else:
-            msg = (
-                f'`lower_or_upper` must be "lower" or "upper", '
-                f"got {lower_or_upper}"
-            )
-            raise ValueError(msg)
+    @staticmethod
+    def _check_span(start, end):
+        """Fill in the beginning and the end of time for a missing start
+        and end, and check the order.
 
-        if value is None:
-            if allow_infinite:
-                return infinity_value
-            else:
-                try:
-                    return getattr(self, method_name)()
-                except IndexError as error:
-                    msg = (
-                        f"can't use '{method_name}' for default "
-                        f"{lower_or_upper} boundary of empty TimeSeries"
-                    )
-                    raise KeyError(msg) from error
-        else:
-            return value
-
-    def _check_span(self, start, end, allow_infinite=False):
-        """Fill in the default for start and end, and check the order."""
+        """
         utils.check_ordered(start, end)
-        start = self._check_boundary(start, allow_infinite, "lower")
-        end = self._check_boundary(end, allow_infinite, "upper")
+        start = -infinity.inf if start is None else start
+        end = infinity.inf if end is None else end
 
         if start >= end:
             msg = f"start can't be >= end ({start} >= {end})"
@@ -2124,59 +2705,69 @@ class TimeSeries:
         return start, end
 
     @staticmethod
-    def _span_mask(start, end):
-        return TimeSeries({start: True, end: False}, default=False)
+    def _check_finite_span(name, start, end, call):
+        if start is None or end is None:
+            raise _no_answer_error(
+                name,
+                -infinity.inf if start is None else start,
+                infinity.inf if end is None else end,
+                call,
+            )
+        if infinity.is_infinite(start) or infinity.is_infinite(end):
+            raise _no_answer_error(name, start, end, call)
 
-    def _check_boundaries(self, start, end, mask=None):
-        if mask is not None and mask.is_empty():
-            msg = "mask can not be empty"
-            raise ValueError(msg)
-
-        if self._is_real_time:
-            start, end = utils.real_time(start), utils.real_time(end)
-        if mask is not None:
-            mask = mask._in_real_time()
-
-        # if only a mask is passed in, return mask boundaries and mask
-        if start is None and end is None and mask is not None:
-            return mask.first_key(), mask.last_key(), mask
-
-        start, end = self._check_span(start, end)
-
-        span_mask = self._span_mask(start, end)
-        mask = span_mask if mask is None else mask & span_mask
-
-        return start, end, mask
-
-    def _check_local_span(self, start, end):
+    def _check_local_span(self, name, start, end, call):
         """Like _check_span, but compare in real time."""
+        self._check_finite_span(name, start, end, call)
         zone = self._time_zone(start)
-        start, end = self._in_real_time()._check_span(
+        start, end = self._check_span(
             utils.real_time(start), utils.real_time(end)
         )
         return utils.to_zone(start, zone), utils.to_zone(end, zone)
 
     def distribution_by_hour_of_day(
-        self, first=0, last=23, start=None, end=None
+        self, first=0, last=23, start=None, end=None, unknown="raise"
     ):
-        start, end = self._check_local_span(start, end)
+        """List of (hour, distribution) for each hour of the day from
+        `first` to `last`, of the time from `start` to `end` in that hour.
+        `start` and `end` are needed: for the time from the first to the
+        last measurement, use `**ts.measured_span()`.
+
+        """
+        start, end = self._check_local_span(
+            "distribution_by_hour_of_day",
+            start,
+            end,
+            "ts.distribution_by_hour_of_day({})",
+        )
 
         result = []
         for hour in range(first, last + 1):
             mask = hour_of_day(start, end, hour)
-            result.append((hour, self.distribution(mask=mask)))
+            result.append((hour, self.distribution(mask=mask, unknown=unknown)))
 
         return result
 
     def distribution_by_day_of_week(
-        self, first=0, last=6, start=None, end=None
+        self, first=0, last=6, start=None, end=None, unknown="raise"
     ):
-        start, end = self._check_local_span(start, end)
+        """List of (day, distribution) for each day of the week from
+        `first` to `last` (0 is Monday), of the time from `start` to `end`
+        on that day. `start` and `end` are needed: for the time from the
+        first to the last measurement, use `**ts.measured_span()`.
+
+        """
+        start, end = self._check_local_span(
+            "distribution_by_day_of_week",
+            start,
+            end,
+            "ts.distribution_by_day_of_week({})",
+        )
 
         result = []
         for week in range(first, last + 1):
             mask = day_of_week(start, end, week)
-            result.append((week, self.distribution(mask=mask)))
+            result.append((week, self.distribution(mask=mask, unknown=unknown)))
 
         return result
 

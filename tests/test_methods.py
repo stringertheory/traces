@@ -1,4 +1,5 @@
 import datetime
+import functools
 
 import pytest
 
@@ -148,22 +149,19 @@ def test_moving_average():
     def curr_time(i):
         return datetime.datetime(2016, 1, 1, 1, 1, i)
 
+    # before the first measurement the average is UNKNOWN
+    moving_average = functools.partial(ts.moving_average, unknown="propagate")
+
     def build_answer(step, interval):
         answer = {}
         for i in range(*interval):
             t = curr_time(i)
-            try:
-                answer[t] = ts.mean(t - step, t + step)
-            except TypeError as e:
-                if "NoneType" in str(e):
-                    answer[t] = None
-                else:
-                    raise
+            answer[t] = ts.mean(t - step, t + step, unknown="propagate")
         return answer
 
     # Check first arguments
     output = dict(
-        ts.moving_average(
+        moving_average(
             sampling_period=1,
             window_size=2,
             start=time_list[0],
@@ -172,7 +170,7 @@ def test_moving_average():
     )
     assert output == build_answer(datetime.timedelta(seconds=1), (2, 11))
 
-    output = dict(ts.moving_average(1, 0.2, time_list[0], time_list[-1]))
+    output = dict(moving_average(1, 0.2, time_list[0], time_list[-1]))
     assert output == build_answer(datetime.timedelta(seconds=0.1), (2, 11))
 
     pytest.raises(
@@ -180,7 +178,7 @@ def test_moving_average():
     )
 
     # Check second arguments
-    output = dict(ts.moving_average(2, 1, time_list[0], time_list[-1]))
+    output = dict(moving_average(2, 1, time_list[0], time_list[-1]))
     assert output == build_answer(datetime.timedelta(seconds=0.5), (2, 11, 2))
 
     pytest.raises(
@@ -195,13 +193,13 @@ def test_moving_average():
         ValueError, ts.moving_average, 1, 1, time_list[3], time_list[0]
     )
 
-    output = dict(ts.moving_average(1, 2, curr_time(5), curr_time(10)))
+    output = dict(moving_average(1, 2, curr_time(5), curr_time(10)))
     assert output == build_answer(datetime.timedelta(seconds=1), (5, 11))
 
-    output = dict(ts.moving_average(1, 2, curr_time(2), curr_time(5)))
+    output = dict(moving_average(1, 2, curr_time(2), curr_time(5)))
     assert output == build_answer(datetime.timedelta(seconds=1), (2, 6))
 
-    output = dict(ts.moving_average(1, 2, curr_time(0), curr_time(13)))
+    output = dict(moving_average(1, 2, curr_time(0), curr_time(13)))
     assert output == build_answer(datetime.timedelta(seconds=1), (0, 14))
 
     # Check using int
@@ -218,8 +216,7 @@ def test_moving_average():
     # Test using timedelta as sampling_period
     ts = _make_ts(int, time_list, [1, 2, 3, 0])
     sampling_period = datetime.timedelta(seconds=1)
-    output = dict(ts.moving_average(sampling_period))
-    build_answer(datetime.timedelta(seconds=1), (2, 11))
+    output = dict(moving_average(sampling_period, **ts.measured_span()))
     assert output == build_answer(datetime.timedelta(seconds=1), (2, 11))
 
 

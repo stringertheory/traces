@@ -1,0 +1,191 @@
+"""Wrong answers and crashes that were fixed, which the property tests
+don't reach: unusual sizes of numbers, dates, and arguments that are
+wrong. The ones that need pandas, numpy or matplotlib are in
+``test_regressions_external.py``.
+"""
+
+import datetime
+import sys
+from datetime import datetime as D
+from datetime import timedelta
+from fractions import Fraction
+from zoneinfo import ZoneInfo
+
+import pytest
+
+from traces import UNKNOWN, TimeSeries, inf, utils
+
+NS = 1600000000000000000
+
+
+def test_sample_large_integer_times_by_a_non_integer():
+    small = TimeSeries({0: 0, 10: 1})
+    large = small.shift(NS)
+    assert large.sample(2.5, NS, NS + 10) == [
+        (NS + Fraction(t), v) for t, v in small.sample(2.5, 0, 10)
+    ]
+    assert [
+        v
+        for _, v in large.moving_average(
+            2.5, start=NS, end=NS + 10, unknown="exclude"
+        )
+    ] == [
+        v
+        for _, v in small.moving_average(
+            2.5, start=0, end=10, unknown="exclude"
+        )
+    ]
+
+
+def test_period_as_long_as_the_time_except_for_rounding():
+    ts = TimeSeries(default=1)
+    assert ts.sample(0.4, 1.6, 2.0) == [(1.6, 1), (2.0, 1)]
+    mask = TimeSeries({1.6: True, 2.0: False}, default=False)
+    assert ts.sample(0.4, mask=mask) == [(1.6, 1), (2.0, 1)]
+
+
+def test_window_starts_or_ends_exactly_at_the_time():
+    ts = TimeSeries({0.2: 0, 1.8: 0})
+    window = 0.7000000000000001
+    right = ts.moving_average(
+        0.5, window, 0.2, 1.8, placement="right", unknown="propagate"
+    )
+    assert right[0] == (0.2, UNKNOWN)
+    left = ts.moving_average(0.5, window, 0.2, 1.8, placement="left")
+    assert left[0] == (0.2, 0)
+
+
+def test_linear_mean_of_a_microsecond():
+    ts = TimeSeries({D(2020, 1, 1): 0, D(2020, 1, 1, 0, 0, 0, 1): 10})
+    assert ts.mean(**ts.measured_span(), interpolate="linear") == 5
+
+
+@pytest.mark.parametrize("end", [inf, float("inf")])
+def test_infinite_boundaries_raise(end):
+    ts = TimeSeries({0: 1, 1: 2})
+    for call in (
+        lambda: ts.sample(1, 0, end),
+        lambda: ts.mean(0, end),
+        lambda: ts.moving_average(1, start=0, end=end),
+        lambda: TimeSeries({D(2020, 1, 1): 1}).bin("days", D(2020, 1, 1), end),
+        lambda: TimeSeries(default=1).bin("days", 1, -inf, D(2024, 1, 1)),
+    ):
+        with pytest.raises(ValueError):
+            call()
+
+
+def test_date_windows_are_whole_days():
+    ts = TimeSeries({datetime.date(2020, 1, d): d for d in range(1, 6)})
+    span = ts.measured_span()
+    day = timedelta(days=1)
+    with pytest.raises(ValueError):
+        ts.moving_average(day, 3 * day, **span)
+    with pytest.raises(ValueError):
+        ts.moving_average(day, 1.5 * day, **span, placement="left")
+    with pytest.raises(ValueError):
+        ts.sample(3600, **span)
+    with pytest.raises(ValueError, match="dates"):
+        ts.distribution_by_hour_of_day(**span)
+    with pytest.raises(ValueError, match="dates"):
+        list(utils.datetime_range(span["start"], span["end"], "hours"))
+    assert ts.moving_average(day, 2 * day, **span, unknown="exclude")[2] == (
+        datetime.date(2020, 1, 3),
+        2.5,
+    )
+
+
+def test_delete_with_open_slice():
+    ts = TimeSeries({0: 1, 5: 2, 9: 3})
+    del ts[5:]
+    assert ts.items() == [(0, 1)]
+    del ts[:]
+    assert ts.is_empty()
+
+
+def test_delete_while_iterating():
+    ts = TimeSeries({0: 1, 1: 1, 2: 2, 3: 0})
+    for _, t1, value in ts.iterperiods(0, 3):
+        if ts[t1] == value:
+            del ts[t1]
+    assert ts.items() == [(0, 1), (2, 2), (3, 0)]
+
+
+def test_slice_with_a_step():
+    ts = TimeSeries({0: 1, 1: 2})
+    with pytest.raises(ValueError):
+        del ts[0:9:3]
+    with pytest.raises(ValueError):
+        ts[0:9:3] = 1
+    assert ts.items() == [(0, 1), (1, 2)]
+
+
+def test_merge_accepts_a_generator():
+    a = TimeSeries({0: 1, 2: 3}, default=0)
+    b = TimeSeries({1: 1}, default=0)
+    assert TimeSeries.merge(ts for ts in [a, b]) == TimeSeries.merge([a, b])
+
+
+@pytest.mark.parametrize("n", [12, 14, 18, 20])
+def test_quantile_of_normalized_counts(n):
+    ts = TimeSeries({i: i for i in range(n + 1)})
+    expected = (n - 1) / 2
+    distribution = ts.distribution(0, n, normalized=False)
+    assert distribution.median(alpha=0) == expected
+    assert distribution.normalized().median(alpha=0) == expected
+
+
+@pytest.mark.parametrize("unit", ["hours", "days"])
+def test_bins_from_smaller_bins_after_a_skipped_midnight(unit):
+    zone = ZoneInfo("America/Sao_Paulo")
+    start = D(2018, 11, 4, 12, tzinfo=zone)
+    end = D(2018, 11, 6, 12, tzinfo=zone)
+    ts = TimeSeries(default=1)
+    smaller = ts.bin(unit, start=start, end=end)
+    added_up = ts.bin("days", smaller=smaller)
+    assert list(added_up) == [
+        D(2018, 11, 4, 1, tzinfo=zone),
+        D(2018, 11, 5, tzinfo=zone),
+        D(2018, 11, 6, tzinfo=zone),
+    ]
+    assert added_up == ts.bin("days", start=start, end=end)
+
+
+def test_wrong_arguments():
+    ts = TimeSeries({0: 1, 5: 2})
+    with pytest.raises(ValueError, match="placement"):
+        ts.moving_average(1, start=0, end=5, placement="middle")
+    with pytest.raises(ValueError, match="interpolate"):
+        ts.mean(0, 5, interpolate="cubic")
+
+
+@pytest.mark.parametrize(
+    "method, arguments",
+    [
+        ("sample_interval", {"sampling_period": 1, "start": 0, "end": 5}),
+        (
+            "moving_average",
+            {
+                "sampling_period": 1,
+                "start": 0,
+                "end": 5,
+                "pandas": True,
+                "unknown": "exclude",
+            },
+        ),
+        ("plot", {}),
+    ],
+)
+def test_missing_optional_dependency(monkeypatch, method, arguments):
+    monkeypatch.setitem(sys.modules, "pandas", None)
+    monkeypatch.setitem(sys.modules, "matplotlib", None)
+    monkeypatch.setitem(sys.modules, "matplotlib.pyplot", None)
+    ts = TimeSeries({0: 1, 5: 2})
+    with pytest.raises(ImportError, match=r"pandas|matplotlib"):
+        getattr(ts, method)(**arguments)
+
+
+def test_json_with_nanoseconds_without_pandas(monkeypatch):
+    monkeypatch.setitem(sys.modules, "pandas", None)
+    text = '{"2020-01-01T00:00:00.123456": 1}'
+    ts = TimeSeries.from_json(json_string=text)
+    assert ts.first_key() == D(2020, 1, 1, 0, 0, 0, 123456)

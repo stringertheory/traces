@@ -12,7 +12,7 @@ import pytest
 from hypothesis import assume, given
 from hypothesis import strategies as st
 
-from traces import Histogram
+from traces import UNKNOWN, Histogram
 from traces.histogram import UnhashableType, UnorderableElements
 
 from .reference_model import (
@@ -132,7 +132,11 @@ def test_all_nan_are_the_same_value(names):
 def test_repr(pair):
     """The repr shows every value with its count."""
     histogram, rows = pair
-    names = {"Histogram": Histogram.from_dict, "Fraction": Fraction}
+    names = {
+        "Histogram": Histogram.from_dict,
+        "Fraction": Fraction,
+        "UNKNOWN": UNKNOWN,
+    }
     result = eval(repr(histogram), {**names, "nan": NAN})  # noqa: PGH001, S307
     assert as_dict(result.items()) == dict(rows)
 
@@ -237,16 +241,16 @@ def test_pandas_na_can_be_counted(data):
 # -- statistics -------------------------------------------------------------
 
 
-@given(histograms(numbers(none=True)))
+@given(histograms(numbers(unknown=True)))
 def test_mean(pair):
     """The mean is the sum of value times count, over the sum of counts.
-    None is left out.
+    It is UNKNOWN if UNKNOWN is counted, or if nothing is.
     """
     histogram, rows = pair
     assert close(histogram.mean(), expected_mean(rows), scale_of(rows))
 
 
-@given(histograms(numbers(none=True)))
+@given(histograms(numbers(unknown=True)))
 def test_variance_and_standard_deviation(pair):
     """The variance is the mean squared distance to the mean, and the
     standard deviation is its square root.
@@ -257,8 +261,8 @@ def test_variance_and_standard_deviation(pair):
     scale = number(scale_of(rows)) ** 2 + Fraction(1, 10**280)
     assert close(histogram.variance(), expected, scale)
     deviation = histogram.standard_deviation()
-    if expected is None:
-        assert deviation is None
+    if expected is UNKNOWN:
+        assert deviation is UNKNOWN
     else:
         assert deviation >= 0
         assert close(deviation**2, expected, scale)
@@ -292,15 +296,18 @@ def test_variance_of_large_integers(data):
     assert close(moved.variance(), expected)
 
 
-@given(histograms(numbers(none=True)), st.booleans())
+@given(histograms(numbers(unknown=True)), st.booleans())
 def test_min_and_max(pair, include_zero):
     """The smallest and largest value, only counting those with a zero
-    count if include_zero.
+    count if include_zero, or UNKNOWN if UNKNOWN is counted.
     """
     histogram, rows = pair
-    values = [v for v, n in rows if v is not None and (n > 0 or include_zero)]
-    smallest = min(values) if values else None
-    largest = max(values) if values else None
+    values = [
+        v for v, n in rows if v is not UNKNOWN and (n > 0 or include_zero)
+    ]
+    unknown = histogram[UNKNOWN] != 0 or not values
+    smallest = UNKNOWN if unknown else min(values)
+    largest = UNKNOWN if unknown else max(values)
     assert histogram.min(include_zero=include_zero) == smallest
     assert histogram.max(include_zero=include_zero) == largest
     if not include_zero:
@@ -309,12 +316,18 @@ def test_min_and_max(pair, include_zero):
 
 
 @pytest.mark.parametrize("name", STATISTICS)
-@given(pair=histograms(numbers(none=True)))
+@given(pair=histograms(numbers(unknown=True)))
 def test_nan_spreads(name, pair):
-    """If NaN was observed, every statistic is NaN."""
+    """If NaN was observed, every statistic is NaN, unless UNKNOWN was
+    observed too: then it is UNKNOWN.
+    """
     histogram, _ = pair
     histogram[NAN] = 1
-    assert math.isnan(STATISTICS[name](histogram))
+    result = STATISTICS[name](histogram)
+    if histogram[UNKNOWN]:
+        assert result is UNKNOWN
+    else:
+        assert math.isnan(result)
 
 
 @pytest.mark.parametrize(
@@ -322,7 +335,7 @@ def test_nan_spreads(name, pair):
     STATISTICS,
 )
 @given(
-    pair=histograms(numbers(none=True)),
+    pair=histograms(numbers(unknown=True)),
     value=st.sampled_from([NAN, math.inf, -math.inf]),
 )
 def test_unobserved_nan_and_infinity_do_nothing(name, pair, value):
@@ -392,8 +405,8 @@ def test_values_without_order(data):
             with pytest.raises(UnorderableElements):
                 function()
     else:
-        assert histogram.min() == (expected[0][0] if expected else None)
-        assert histogram.max() == (expected[-1][0] if expected else None)
+        assert histogram.min() == (expected[0][0] if expected else UNKNOWN)
+        assert histogram.max() == (expected[-1][0] if expected else UNKNOWN)
 
 
 # -- quantiles --------------------------------------------------------------
@@ -408,18 +421,20 @@ def check_quantile(histogram, rows, q, alpha, smallest_count):
         quantile(rows, number(q) + step, alpha, smallest_count)
         for step in (-Fraction(1, 10**12), 0, Fraction(1, 10**12))
     ]
-    if None in around or not all(map(math.isfinite, around)):
+    if UNKNOWN in around or not all(map(math.isfinite, around)):
         assert any(same(got, value) for value in around)
         return
     low, _, high = around
     margin = 1e-9 * float(
-        scale_of([r for r in rows if math.isfinite(r[0] or 0)])
+        scale_of(
+            [r for r in rows if r[0] is not UNKNOWN and math.isfinite(r[0])]
+        )
     )
     assert low - margin <= got <= high + margin
 
 
 @given(
-    histograms(numbers(none=True)),
+    histograms(numbers(unknown=True)),
     st.floats(0, 1),
     ALPHAS,
     SMALLEST_COUNTS,
@@ -486,7 +501,7 @@ def test_quantile_of_a_fraction(data, draw):
 
 
 @given(
-    histograms(numbers(none=True)),
+    histograms(numbers(unknown=True)),
     st.lists(st.floats(0, 1), max_size=8),
     ALPHAS,
     SMALLEST_COUNTS,
@@ -518,11 +533,11 @@ def test_median_of_different_values(values):
 
 
 def is_float(value):
-    return value is None or float(value) == value
+    return float(value) == value
 
 
 @given(
-    histograms(numbers(none=True).filter(is_float)),
+    histograms(numbers().filter(is_float)),
     st.lists(st.floats(0, 1), min_size=2, max_size=12),
     ALPHAS,
     SMALLEST_COUNTS,
@@ -700,11 +715,11 @@ def test_very_large_floats(name, values):
 
 @given(st.lists(other_values(), max_size=8))
 def test_only_numbers_have_a_mean(values):
-    """None is the only value that isn't a number and is left out: with
-    text there is an error and never a number.
+    """With anything that isn't a number there is an error, and never a
+    number. None is a value like any other, so it has no mean either.
     """
     histogram = Histogram(values)
-    if any(isinstance(v, str | frozenset) for v in values):
+    if any(isinstance(v, str | frozenset) or v is None for v in values):
         with pytest.raises(TypeError):
             histogram.mean()
     else:
@@ -712,7 +727,7 @@ def test_only_numbers_have_a_mean(values):
         assert close(histogram.mean(), weighted_mean(rows), 1)
 
 
-@given(histograms(numbers(none=True)))
+@given(histograms(numbers(unknown=True)))
 def test_pickle(pair):
     """A copy has the same counts, also for NaN."""
     histogram, _ = pair

@@ -4,7 +4,7 @@ import random
 
 import pytest
 
-from traces import TimeSeries
+from traces import UNKNOWN, TimeSeries, inf
 
 
 def test_iterintervals():
@@ -22,10 +22,9 @@ def test_iterintervals():
 
 
 def test_iterperiods():
-    # timeseries with no points raises a KeyError
+    # without start and end it's all of the time, also with no points
     ts = TimeSeries()
-    with pytest.raises(KeyError):
-        next(ts.iterperiods())
+    assert list(ts.iterperiods()) == [(-inf, inf, UNKNOWN)]
 
     ts.set(datetime.datetime(2015, 3, 1), 1)
     ts.set(datetime.datetime(2015, 3, 2), 0)
@@ -119,12 +118,14 @@ def test_merge():
 def test_single_merges():
     # a single empty time series
     ts = TimeSeries()
-    assert TimeSeries.merge([ts]) == TimeSeries(default=[None])
+    assert TimeSeries.merge([ts]) == TimeSeries(default=[UNKNOWN])
 
     # multiple empty time series
     ts_a = TimeSeries()
     ts_b = TimeSeries()
-    assert TimeSeries.merge([ts_a, ts_b]) == TimeSeries(default=[None, None])
+    assert TimeSeries.merge([ts_a, ts_b]) == TimeSeries(
+        default=[UNKNOWN, UNKNOWN]
+    )
 
     # test a single time series with only one measurement
     ts = TimeSeries()
@@ -140,8 +141,8 @@ def test_single_merges():
     ts_b = TimeSeries()
 
     ts = TimeSeries.merge([ts_a, ts_b])
-    assert ts[20] == [None, None]
-    assert ts[23] == [42, None]
+    assert ts[20] == [UNKNOWN, UNKNOWN]
+    assert ts[23] == [42, UNKNOWN]
 
     # test an empty time series and a time series with one entry
     ts_a = TimeSeries()
@@ -157,7 +158,7 @@ def test_single_merges():
     merged = TimeSeries.merge([ts_a, ts_b])
 
     assert list(merged.items()) == [
-        (20, [None, 1]),
+        (20, [UNKNOWN, 1]),
         (21, [42, 1]),
         (22, [41, 2]),
         (23, [40, 2]),

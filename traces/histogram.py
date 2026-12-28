@@ -5,6 +5,7 @@ import numbers
 from fractions import Fraction
 
 from .sorted_dict import SortedDict
+from .unknown import UNKNOWN
 from .utils import fine, pairwise, plain
 
 
@@ -164,23 +165,30 @@ class Histogram:
         """Sum of values."""
         return sum(self.values())
 
-    def _prepare_for_stats(self):
-        """List of (value, count) without None and without zero counts,
-        and the total.
+    def _has_unknown(self):
+        """Whether UNKNOWN is one of the values, with a count that isn't
+        zero. Then every statistic is UNKNOWN, as it is if there are no
+        values at all.
 
         """
+        return self[UNKNOWN] != 0 or not any(
+            count != 0 for count in self.values()
+        )
+
+    def _prepare_for_stats(self):
+        """List of (value, count) without zero counts, and the total."""
         clean = [
             (plain(value), plain(count))
             for value, count in self.items()
-            if value is not None and count != 0
+            if count != 0
         ]
         return clean, sum(count for _, count in clean)
 
     def mean(self):
         """Mean of the distribution."""
+        if self._has_unknown():
+            return UNKNOWN
         clean, total = self._prepare_for_stats()
-        if not total:
-            return None
 
         weighted_sum = sum(value * count for value, count in clean)
         mean = weighted_sum / total
@@ -196,9 +204,9 @@ class Histogram:
 
     def variance(self):
         """Variance of the distribution."""
+        if self._has_unknown():
+            return UNKNOWN
         clean, total = self._prepare_for_stats()
-        if not total:
-            return None
 
         # Use the difference with one of the values near the mean, because
         # the mean of large integers is rounded.
@@ -214,7 +222,7 @@ class Histogram:
     def standard_deviation(self):
         """Standard deviation of the distribution."""
         variance = self.variance()
-        return None if variance is None else math.sqrt(variance)
+        return UNKNOWN if variance is UNKNOWN else math.sqrt(variance)
 
     def normalized(self):
         """Return a normalized version of the histogram where the values sum
@@ -228,8 +236,8 @@ class Histogram:
         return result
 
     def _observed(self, include_zero=False):
-        """List of (value, count) pairs in order of value, without None
-        and without values that have a count of zero.
+        """List of (value, count) pairs in order of value, without values
+        that have a count of zero.
 
         If NaN is one of the values, return only that, because there is
         no order for it.
@@ -237,7 +245,7 @@ class Histogram:
         items = [
             (key, plain(count))
             for key, count in self.items()
-            if key is not None and (count > 0 or include_zero)
+            if count > 0 or (include_zero and key is not UNKNOWN)
         ]
         for key, count in items:
             if _is_nan(key):
@@ -255,13 +263,17 @@ class Histogram:
 
     def max(self, include_zero=False):
         """Maximum observed value with non-zero count."""
+        if self[UNKNOWN] != 0:
+            return UNKNOWN
         items = self._observed(include_zero)
-        return items[-1][0] if items else None
+        return items[-1][0] if items else UNKNOWN
 
     def min(self, include_zero=False):
         """Minimum observed value with non-zero count."""
+        if self[UNKNOWN] != 0:
+            return UNKNOWN
         items = self._observed(include_zero)
-        return items[0][0] if items else None
+        return items[0][0] if items else UNKNOWN
 
     def _quantile_function(self, alpha=0.5, smallest_count=None):  # noqa: C901
         """Return a function that returns the quantile values for this
@@ -272,9 +284,9 @@ class Histogram:
             msg = f"invalid alpha {alpha}, need `0 <= alpha <= 0.5`"
             raise ValueError(msg)
 
+        if self._has_unknown():
+            return lambda q: UNKNOWN
         observed = [(plain(v), n) for v, n in self._observed()]
-        if not observed:
-            return lambda q: None
 
         values = [value for value, _ in observed]
         counts = [count for _, count in observed]

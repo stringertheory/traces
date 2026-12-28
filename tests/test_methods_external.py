@@ -1,4 +1,3 @@
-import numpy as np
 import pandas as pd
 
 import traces
@@ -13,9 +12,9 @@ def test_sample_pandas_compatibility():
 
 def test_moving_average_pandas_compatibility():
     ts = traces.TimeSeries([[1, 2], [2, 3], [6, 1], [8, 4]])
-    pd_ts = pd.Series(dict(ts.moving_average(1, 2, 0, 8)))
+    pd_ts = pd.Series(dict(ts.moving_average(1, 2, 0, 8, unknown="propagate")))
     assert all(pd_ts.index[i] == i for i in range(1, 9))
-    assert np.isnan(pd_ts.values[0])
+    assert pd_ts.values[0] is traces.UNKNOWN
     assert all(pd_ts.values[i] == ts.mean(i - 1, i + 1) for i in range(2, 9))
 
 

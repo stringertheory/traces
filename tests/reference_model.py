@@ -3,13 +3,19 @@
 The property tests compare traces with this model. To be worth anything it
 has to be easier to check by eye than the library, so: a plain sorted list,
 linear searches, one small loop for each rule, exact fractions, and nothing
-imported from traces. The rules are written out in ``docs/semantics.rst``.
+imported from traces but the one value both have to agree on, ``UNKNOWN``.
+The rules are written out in ``docs/principles.md`` and
+``docs/semantics.rst``.
+
+A start or end of ``None`` is the beginning or the end of time.
 """
 
 import datetime
 import itertools
 import math
 from fractions import Fraction
+
+from traces import UNKNOWN
 
 
 def plain(value):
@@ -37,7 +43,15 @@ def number(value):
 
 
 def is_nan(value):
-    return value is not None and value != value
+    return value is not None and value is not UNKNOWN and value != value
+
+
+class NoAnswer(ValueError):
+    """A calculation over an infinite time, which has no answer."""
+
+
+class Unknown(ValueError):
+    """A calculation over time at which the value isn't known."""
 
 
 class Model:
@@ -45,7 +59,7 @@ class Model:
     ones at the same time.
     """
 
-    def __init__(self, points=(), default=None):
+    def __init__(self, points=(), default=UNKNOWN):
         self.default = default
         self.points = []
         for time, value in points:
@@ -70,6 +84,8 @@ class Model:
         if not after or before[-1][0] == time:
             return before[-1][1]
         (t0, v0), (t1, v1) = before[-1], after[0]
+        if UNKNOWN in (v0, v1):
+            return UNKNOWN
         share = exact(time - t0) / exact(t1 - t0)
         return number(v0) + share * (number(v1) - number(v0))
 
@@ -100,45 +116,69 @@ class Model:
 
     # -- periods ------------------------------------------------------------
 
-    def periods(self, start, end):
+    def periods(self, start=None, end=None):
         """List of (t0, t1, value) between start and end."""
-        cuts = [start, *(t for t in self.times() if start < t < end), end]
-        return [(t0, t1, self.at(t0)) for t0, t1 in itertools.pairwise(cuts)]
+        inside = [
+            t
+            for t in self.times()
+            if (start is None or t > start) and (end is None or t < end)
+        ]
+        cuts = [start, *inside, end]
+        return [
+            (t0, t1, self.default if t0 is None else self.at(t0))
+            for t0, t1 in itertools.pairwise(cuts)
+        ]
 
-    def masked_stretches(self, start, end):
-        """The longest stretches of [start, end) with a truthy value."""
-        stretches = []
+    def stretches(self, start=None, end=None):
+        """The longest stretches of [start, end) in which the value is
+        truthy, or UNKNOWN: list of (t0, t1, True or UNKNOWN).
+        """
+        result = []
         for t0, t1, value in self.periods(start, end):
-            if not value:
-                continue
-            if stretches and stretches[-1][1] == t0:
-                stretches[-1] = (stretches[-1][0], t1)
+            counts = UNKNOWN if value is UNKNOWN else bool(value)
+            if result and result[-1][1] == t0 and result[-1][2] is counts:
+                result[-1] = (result[-1][0], t1, counts)
             else:
-                stretches.append((t0, t1))
-        return stretches
+                result.append((t0, t1, counts))
+        return [stretch for stretch in result if stretch[2] is not False]
 
-    def span(self, start=None, end=None, mask=None):
-        """Fill in default boundaries. Returns a list of stretches."""
-        if mask is not None and start is None and end is None:
-            start, end = mask.times()[0], mask.times()[-1]
-        start = self.times()[0] if start is None else start
-        end = self.times()[-1] if end is None else end
+    def counted(self, start=None, end=None, mask=None):
+        """The stretches of time that count, with a mask or without."""
         if mask is None:
-            return start, end, [(start, end)]
-        return start, end, mask.masked_stretches(start, end)
+            return [(start, end, True)]
+        return mask.stretches(start, end)
+
+    def known_stretches(self, start=None, end=None, mask=None):
+        """The same, but the mask can't be UNKNOWN."""
+        result = []
+        for t0, t1, counts in self.counted(start, end, mask):
+            if counts is UNKNOWN:
+                raise Unknown
+            result.append((t0, t1))
+        return result
 
     # -- time spent ---------------------------------------------------------
 
-    def weights(self, start=None, end=None, mask=None, linear=False):
+    def weights(
+        self, start=None, end=None, mask=None, linear=False, unknown="raise"
+    ):
         """List of (value, time spent at it), one for each period."""
-        _, _, stretches = self.span(start, end, mask)
-        result = []
-        for s0, s1 in stretches:
+        rows = []
+        for s0, s1, counts in self.counted(start, end, mask):
+            if counts is UNKNOWN:
+                rows.append((s0, s1, UNKNOWN))
+                continue
             for t0, t1, value in self.periods(s0, s1):
-                if linear:
+                if linear and None not in (t0, t1):
                     value = self.linear_average(t0, t1)
-                result.append((value, exact(t1 - t0)))
-        return result
+                rows.append((t0, t1, value))
+        if unknown == "exclude":
+            rows = [row for row in rows if row[2] is not UNKNOWN]
+        if any(t0 is None or t1 is None for t0, t1, _ in rows):
+            raise NoAnswer
+        if unknown == "raise" and any(value is UNKNOWN for _, _, value in rows):
+            raise Unknown
+        return [(value, exact(t1 - t0)) for t0, t1, value in rows]
 
     def linear_average(self, t0, t1):
         """Average of a straight line: halfway between its two ends."""
@@ -147,6 +187,8 @@ class Model:
         if not before or not after:
             return self.at(t0)
         left, right = before[-1], after[0]
+        if UNKNOWN in (self.at(left), self.at(right)):
+            return UNKNOWN
         v0, v1 = number(self.at(left)), number(self.at(right))
         length = exact(right - left)
         first = v0 + (v1 - v0) * exact(t0 - left) / length
@@ -160,6 +202,21 @@ class Model:
     def mean(self, *args, **kwargs):
         return weighted_mean(self.weights(*args, **kwargs))
 
+    def all(self, start=None, end=None, unknown="raise", stop=False):
+        """Whether the value is truthy at all times; `any` if `stop`."""
+        values = [v for _, _, v in self.periods(start, end)]
+        if unknown == "exclude":
+            values = [v for v in values if v is not UNKNOWN]
+        if unknown == "raise" and UNKNOWN in values:
+            raise Unknown
+        known = [bool(v) for v in values if v is not UNKNOWN]
+        if stop in known:
+            return stop
+        return UNKNOWN if UNKNOWN in values else not stop
+
+    def any(self, start=None, end=None, unknown="raise"):
+        return self.all(start, end, unknown, stop=True)
+
     def n_points(
         self,
         start=None,
@@ -169,11 +226,12 @@ class Model:
         include_end=False,
     ):
         count = 0
-        _, _, stretches = self.span(start, end, mask)
-        for s0, s1 in stretches:
+        for s0, s1 in self.known_stretches(start, end, mask):
             for t in self.times():
+                after = s0 is None or t > s0
+                before = s1 is None or t < s1
                 if (
-                    s0 < t < s1
+                    (after and before)
                     or (include_start and t == s0)
                     or (include_end and t == s1)
                 ):
@@ -181,9 +239,10 @@ class Model:
         return count
 
     def sample_times(self, period, start=None, end=None, mask=None):
-        _, _, stretches = self.span(start, end, mask)
         result = []
-        for s0, s1 in stretches:
+        for s0, s1 in self.known_stretches(start, end, mask):
+            if s0 is None or s1 is None:
+                raise NoAnswer
             k = 0
             time = s0
             while time <= s1:
@@ -195,6 +254,17 @@ class Model:
                     0 < abs(time - s1) < 1e-9 * period
                 ):
                     time = s1
+        return result
+
+    def unknown_intervals(self, start=None, end=None):
+        result = []
+        for t0, t1, value in self.periods(start, end):
+            if value is not UNKNOWN:
+                continue
+            if result and result[-1][1] == t0:
+                result[-1] = (result[-1][0], t1)
+            else:
+                result.append((t0, t1))
         return result
 
 
@@ -214,34 +284,39 @@ def add_up(weighted):
     return result
 
 
+def is_unknown(weighted):
+    """Statistics are UNKNOWN if a value is, or if there are none."""
+    counted = [(v, n) for v, n in weighted if n != 0]
+    return not counted or any(v is UNKNOWN for v, _ in counted)
+
+
 def weighted_mean(weighted):
-    known = [(number(v), number(n)) for v, n in weighted if v is not None]
-    total = sum(n for _, n in known)
-    if not total:
-        return None
-    return sum(v * n for v, n in known) / total
+    if is_unknown(weighted):
+        return UNKNOWN
+    rows = [(number(v), number(n)) for v, n in weighted if n != 0]
+    return sum(v * n for v, n in rows) / sum(n for _, n in rows)
 
 
 def weighted_variance(weighted):
     mean = weighted_mean(weighted)
-    if mean is None:
-        return None
+    if mean is UNKNOWN:
+        return UNKNOWN
     return weighted_mean(
-        [((number(v) - mean) ** 2, n) for v, n in weighted if v is not None]
+        [((number(v) - mean) ** 2, n) for v, n in weighted if n != 0]
     )
 
 
 def observed(weighted):
-    """In order of value, without None and without zero counts."""
-    known = [(v, n) for v, n in weighted if v is not None and n > 0]
+    """In order of value, without zero counts."""
+    known = [(v, n) for v, n in weighted if n > 0]
     return sorted(known, key=lambda row: row[0])
 
 
 def quantile(weighted, q, alpha, smallest_count=None):
     """See "Histogram" in docs/semantics.rst."""
+    if is_unknown(weighted):
+        return UNKNOWN
     rows = [(v, number(n)) for v, n in observed(add_up(weighted))]
-    if not rows:
-        return None
     smallest = min(n for _, n in rows)
     if smallest_count is not None:
         smallest = min(smallest, number(smallest_count))
@@ -275,15 +350,32 @@ def quantile(weighted, q, alpha, smallest_count=None):
 # -- several step functions -------------------------------------------------
 
 
-def unless_none(function):
-    """Arithmetic with something that isn't known isn't known."""
+def unless_unknown(function):
+    """Where a value isn't known, the result isn't either."""
 
     def result(*values):
-        if any(value is None for value in values):
-            return None
+        if any(value is UNKNOWN for value in values):
+            return UNKNOWN
         return function(*values)
 
     return result
+
+
+def kleene_and(x, y):
+    """`x and y`, which is only UNKNOWN if the answer depends on it."""
+    known = [v for v in (x, y) if v is not UNKNOWN]
+    for v in known:
+        if not v:
+            return v
+    return UNKNOWN if len(known) < 2 else y
+
+
+def kleene_or(x, y):
+    known = [v for v in (x, y) if v is not UNKNOWN]
+    for v in known:
+        if v:
+            return v
+    return UNKNOWN if len(known) < 2 else y
 
 
 def constant(value):
@@ -293,35 +385,36 @@ def constant(value):
 
 def combine(function, *models):
     """Apply `function` to the values at every time that anything changes,
-    and to the defaults, which are the values before the first one.
-
-    An error is an error, also for the defaults. But if one of the defaults
-    isn't known, the default of the result isn't known either.
+    and to the defaults, which are the values before the first one. An
+    error is an error, also for the defaults.
     """
-    result = Model()
-    try:
-        result.default = function(*[m.default for m in models])
-    except Exception:
-        if not any(m.default is None for m in models):
-            raise
+    result = Model(default=function(*[m.default for m in models]))
     for t in {t for model in models for t in model.times()}:
         result.set(t, function(*[m.at(t) for m in models]))
     return result
 
 
-def equals(a, b, start=None, end=None):
+def same_value(x, y, tolerance=None):
+    if x is UNKNOWN or y is UNKNOWN:
+        return x is y
+    if x == y or (is_nan(x) and is_nan(y)):
+        return True
+    try:
+        return tolerance is not None and abs(x - y) <= tolerance
+    except TypeError:
+        # only numbers can be close
+        return False
+
+
+def equals(a, b, start=None, end=None, tolerance=None):
     """Whether two models have the same value at all times in [start, end),
-    where None is no limit.
+    where None is no limit. Cut the time at the measurements of both.
     """
-    times = [
-        t
-        for t in [start, *a.times(), *b.times()]
-        if t is not None
-        and (start is None or t >= start)
-        and (end is None or t < end)
-    ]
-    same_start = start is not None or a.default == b.default
-    return same_start and all(a.at(t) == b.at(t) for t in times)
+    return all(
+        same_value(a_value, b_value, tolerance)
+        for t0, t1, a_value in a.periods(start, end)
+        for _, _, b_value in b.periods(t0, t1)
+    )
 
 
 # -- calendar ---------------------------------------------------------------

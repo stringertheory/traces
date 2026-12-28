@@ -1,7 +1,9 @@
-"""Property tests for operators, merging and the small functions they use.
+"""Property tests for operators and merging.
 
 Each one compares traces with the simple model in ``reference_model.py``:
 do the calculation with plain values at every time, and with the defaults.
+Where a value is UNKNOWN the result is UNKNOWN, except for `&` and `|`,
+which are only UNKNOWN if the answer depends on it.
 """
 
 import copy
@@ -15,11 +17,19 @@ import pytest
 from hypothesis import given
 from hypothesis import strategies as st
 
-import traces
-from traces import TimeSeries, decorators, operations
+from traces import UNKNOWN, TimeSeries
 
-from .reference_model import combine, constant, unless_none
+from .reference_model import (
+    Model,
+    combine,
+    constant,
+    kleene_and,
+    kleene_or,
+    same_value,
+    unless_unknown,
+)
 from .strategies_external import (
+    NUMBER_AXES,
     any_values,
     axes,
     close,
@@ -35,7 +45,7 @@ from .strategies_external import (
 EVERYWHERE = range(-2, 15)
 ANY_AXIS = axes()
 ANY_VALUE = any_values()
-NUMBER_OR_NONE = numbers(none=True, nan=True)
+NUMBER_OR_UNKNOWN = numbers(unknown=True, nan=True)
 OTHER_VALUE = other_values()
 
 # numpy warns about 1 / 0, and gives infinity
@@ -45,26 +55,36 @@ pytestmark = pytest.mark.filterwarnings("ignore::RuntimeWarning")
 # -- the rules for plain values ---------------------------------------------
 
 ARITHMETIC = {
-    "+": (operator.add, unless_none(operator.add)),
-    "-": (operator.sub, unless_none(operator.sub)),
-    "*": (operator.mul, unless_none(operator.mul)),
-    "/": (operator.truediv, unless_none(operator.truediv)),
-    "//": (operator.floordiv, unless_none(operator.floordiv)),
-    "%": (operator.mod, unless_none(operator.mod)),
-    "**": (operator.pow, unless_none(operator.pow)),
+    "+": (operator.add, unless_unknown(operator.add)),
+    "-": (operator.sub, unless_unknown(operator.sub)),
+    "*": (operator.mul, unless_unknown(operator.mul)),
+    "/": (operator.truediv, unless_unknown(operator.truediv)),
+    "//": (operator.floordiv, unless_unknown(operator.floordiv)),
+    "%": (operator.mod, unless_unknown(operator.mod)),
+    "**": (operator.pow, unless_unknown(operator.pow)),
 }
 LOGICAL = {
-    "&": (operator.and_, lambda x, y: x and y),
-    "|": (operator.or_, lambda x, y: x or y),
-    "^": (operator.xor, unless_none(lambda x, y: bool(x) ^ bool(y))),
+    "&": (operator.and_, kleene_and),
+    "|": (operator.or_, kleene_or),
+    "^": (operator.xor, unless_unknown(lambda x, y: bool(x) ^ bool(y))),
+}
+COMPARISON = {
+    "<": (operator.lt, unless_unknown(operator.lt)),
+    "<=": (operator.le, unless_unknown(operator.le)),
+    ">": (operator.gt, unless_unknown(operator.gt)),
+    ">=": (operator.ge, unless_unknown(operator.ge)),
 }
 NAMED = {
-    "sum": (TimeSeries.sum, unless_none(operator.add)),
-    "difference": (TimeSeries.difference, unless_none(operator.sub)),
-    "multiply": (TimeSeries.multiply, unless_none(operator.mul)),
+    "sum": (TimeSeries.sum, unless_unknown(operator.add)),
+    "difference": (TimeSeries.difference, unless_unknown(operator.sub)),
+    "multiply": (TimeSeries.multiply, unless_unknown(operator.mul)),
     "logical_and": (TimeSeries.logical_and, LOGICAL["&"][1]),
     "logical_or": (TimeSeries.logical_or, LOGICAL["|"][1]),
     "logical_xor": (TimeSeries.logical_xor, LOGICAL["^"][1]),
+    "lt": (TimeSeries.lt, COMPARISON["<"][1]),
+    "le": (TimeSeries.le, COMPARISON["<="][1]),
+    "gt": (TimeSeries.gt, COMPARISON[">"][1]),
+    "ge": (TimeSeries.ge, COMPARISON[">="][1]),
 }
 
 
@@ -94,9 +114,10 @@ def errors_of(function, models):
     return tuple(errors)
 
 
-def assert_operation(calculate, function, models, axis):
+def assert_operation(calculate, function, models, axis, compact=False):
     """`calculate()` has at each time `function` of the values of the
-    models, also before the first measurement. If that's an error, then
+    models, also before the first measurement, and a measurement at each
+    time that one of them has, unless `compact`. If that's an error, then
     `calculate()` raises it too.
     """
     try:
@@ -109,7 +130,10 @@ def assert_operation(calculate, function, models, axis):
     result = calculate()
     assert type(result) is TimeSeries
     assert exactly(result.default, expected.default)
-    assert set(result._d.keys()) <= set(expected.times())
+    if compact:
+        assert set(result._d.keys()) <= set(expected.times())
+    else:
+        assert set(result._d.keys()) == set(expected.times())
     for tick in EVERYWHERE:
         time = axis.time(tick)
         assert exactly(result[time], expected.at(time))
@@ -118,7 +142,7 @@ def assert_operation(calculate, function, models, axis):
 
 # not too large to use as an exponent
 SMALL_NUMBER = st.sampled_from([
-    None, 0, 1, 2, 3, -1, -2, 0.0, 0.5, -1.5, 2.0, Fraction(1, 2),
+    UNKNOWN, 0, 1, 2, 3, -1, -2, 0.0, 0.5, -1.5, 2.0, Fraction(1, 2),
     Fraction(-3), True, False,
 ])  # fmt: skip
 NUMPY_NUMBER = st.sampled_from([
@@ -129,13 +153,15 @@ NUMPY_BOOL = st.sampled_from([np.True_, np.False_])
 
 # the values of a series for each operator, and constants to combine it with
 VALUES = {
-    **dict.fromkeys(ARITHMETIC, SMALL_NUMBER | NUMBER_OR_NONE),
+    **dict.fromkeys(ARITHMETIC, SMALL_NUMBER | NUMBER_OR_UNKNOWN),
     **dict.fromkeys(LOGICAL, ANY_VALUE),
+    **dict.fromkeys(COMPARISON, NUMBER_OR_UNKNOWN | st.sampled_from("ab")),
     "**": SMALL_NUMBER,
 }
 CONSTANTS = {
     **dict.fromkeys(ARITHMETIC, VALUES["-"] | NUMPY_NUMBER),
     **dict.fromkeys(LOGICAL, ANY_VALUE | NUMPY_NUMBER | NUMPY_BOOL),
+    **dict.fromkeys(COMPARISON, VALUES["<"] | NUMPY_NUMBER),
     "**": SMALL_NUMBER | NUMPY_NUMBER,
 }
 
@@ -143,14 +169,15 @@ CONSTANTS = {
 # -- operators --------------------------------------------------------------
 
 
-@pytest.mark.parametrize("symbol", [*ARITHMETIC, *LOGICAL])
+@pytest.mark.parametrize("symbol", [*ARITHMETIC, *LOGICAL, *COMPARISON])
 @given(data=st.data())
 def test_operator(symbol, data):
     """`a + b` is the sum of the values at *every* time, also before the
-    first measurement. A constant, left or right, is like a series that
-    always has that value. The operands don't change.
+    first measurement, and `a < b` is whether a is smaller at that time.
+    A constant, left or right, is like a series that always has that
+    value. The operands don't change.
     """
-    apply, function = {**ARITHMETIC, **LOGICAL}[symbol]
+    apply, function = {**ARITHMETIC, **LOGICAL, **COMPARISON}[symbol]
     axis = data.draw(ANY_AXIS)
     a, model_a = data.draw(pairs(axis, VALUES[symbol], max_size=5))
     b, model_b = data.draw(pairs(axis, VALUES[symbol], max_size=5))
@@ -180,10 +207,10 @@ def test_operator(symbol, data):
 @given(st.data(), st.integers(0, 4), st.booleans())
 def test_builtin_sum(data, n, use_iterator):
     """The builtin `sum` of a list of series has the sum of the values,
-    or None if any of them is None.
+    or UNKNOWN if any of them is UNKNOWN.
     """
     axis = data.draw(ANY_AXIS)
-    values = numbers(none=True)
+    values = numbers(unknown=True)
     both = [data.draw(pairs(axis, values, max_size=4)) for _ in range(n)]
     series = [ts for ts, _ in both]
     result = sum(iter(series) if use_iterator else series)
@@ -192,7 +219,7 @@ def test_builtin_sum(data, n, use_iterator):
         return
 
     def add(*values):
-        return None if None in values else sum(values)
+        return UNKNOWN if any(v is UNKNOWN for v in values) else sum(values)
 
     # 0 and 0.0 are the same measurement, but adding a fraction to only one
     # of them is exact
@@ -231,14 +258,61 @@ def test_named_methods(data, name):
     operators.
     """
     method, function = NAMED[name]
-    values = ANY_VALUE if "logical" in name else NUMBER_OR_NONE
+    values = ANY_VALUE if "logical" in name else NUMBER_OR_UNKNOWN
     axis = data.draw(ANY_AXIS)
     a, model = data.draw(pairs(axis, values))
     b, model_b = data.draw(pairs(axis, values))
     x = data.draw(values)
-    assert_operation(lambda: method(a, b), function, [model, model_b], axis)
-    models = [model, constant(x)]
-    assert_operation(lambda: method(a, x), function, models, axis)
+    compact = data.draw(st.booleans())
+    for other, models in ((b, [model, model_b]), (x, [model, constant(x)])):
+        assert_operation(
+            lambda other=other: method(a, other, compact=compact),
+            function,
+            models,
+            axis,
+            compact,
+        )
+
+
+@given(st.data(), st.sampled_from([None, 0, 0.5, 2]), st.booleans())
+def test_eq_and_ne(data, tolerance, compact):
+    """`a.eq(b)` is whether the values are the same at each time, where
+    NaN is the same as NaN and numbers at most `tolerance` apart are too.
+    UNKNOWN where either is UNKNOWN; `ne` is the opposite.
+    """
+    axis = data.draw(ANY_AXIS)
+    values = NUMBER_OR_UNKNOWN | ANY_VALUE
+    a, model = data.draw(pairs(axis, values))
+    b, model_b = data.draw(pairs(axis, values))
+    x = data.draw(values)
+
+    def eq(x, y):
+        return same_value(x, y, tolerance)
+
+    for other, models in ((b, [model, model_b]), (x, [model, constant(x)])):
+        for method, function in (
+            (a.eq, eq),
+            (a.ne, lambda x, y: not eq(x, y)),
+        ):
+            assert_operation(
+                lambda method=method, other=other: method(
+                    other, tolerance=tolerance, compact=compact
+                ),
+                unless_unknown(function),
+                models,
+                axis,
+                compact,
+            )
+
+
+@given(st.data(), st.booleans())
+def test_threshold(data, inclusive):
+    """`threshold` is another name for `>` or `>=`."""
+    axis = data.draw(ANY_AXIS)
+    a, _ = data.draw(pairs(axis, NUMBER_OR_UNKNOWN))
+    limit = data.draw(NUMBER_OR_UNKNOWN)
+    expected = a >= limit if inclusive else a > limit
+    assert a.threshold(limit, inclusive=inclusive) == expected
 
 
 @given(st.data())
@@ -277,14 +351,14 @@ def test_exact_values(data):
 @given(st.data(), st.sampled_from([operator.neg, operator.pos, abs]))
 def test_unary(data, function):
     """`-a`, `+a` and `abs(a)` change each value and the default, and
-    None stays None.
+    UNKNOWN stays UNKNOWN.
     """
     axis = data.draw(ANY_AXIS)
     values = VALUES["-"]
     a, model = data.draw(pairs(axis, values))
     assert_operation(
         lambda: function(a),
-        unless_none(function),
+        unless_unknown(function),
         [model],
         axis,
     )
@@ -325,11 +399,17 @@ def test_operation(data):
             ]
         )
     )
+
+    def never_sees_unknown(x, y):
+        assert x is not UNKNOWN
+        assert y is not UNKNOWN
+        return function(x, y)
+
     for other, other_model in ((b, model_b), (x, constant(x))):
         models = [model, other_model]
         result = assert_operation(
-            lambda other=other: a.operation(other, function),
-            function,
+            lambda other=other: a.operation(other, never_sees_unknown),
+            unless_unknown(function),
             models,
             axis,
         )
@@ -342,78 +422,42 @@ def test_operation(data):
 @given(st.data())
 def test_operation_that_fails(data):
     """If the function doesn't work for the values at any time that's an
-    error, but not if it's because a default is None.
+    error, also if it's for the defaults. None is an ordinary value.
     """
     axis = data.draw(ANY_AXIS)
-    values = st.sampled_from([None, 1, 2, "a"])
+    values = st.sampled_from([None, 1, 2, "a", UNKNOWN])
     a, model = data.draw(pairs(axis, values, max_size=3))
     b, model_b = data.draw(pairs(axis, values, max_size=3))
     x = data.draw(st.sampled_from([1, 2, "a"]))
     for other, other_model in ((b, model_b), (x, constant(x))):
         assert_operation(
             lambda other=other: a.operation(other, operator.add),
-            operator.add,
+            unless_unknown(operator.add),
             [model, other_model],
             axis,
         )
 
 
-def test_operation_that_fails_for_a_constant_none():
-    """A constant is a series with only a default, also if it's None."""
-    ts = TimeSeries(default=1)
-    unknown = TimeSeries(default=None)
-    assert ts.operation(unknown, operator.add).default is None
-    assert ts.operation(None, operator.add).default is None
-
-
 @given(st.data(), st.booleans())
 def test_to_bool(data, invert):
-    """`to_bool` and `~` give the truth value or the opposite, and None
-    stays None. `default` replaces only the default.
+    """`to_bool` and `~` give the truth value or the opposite, and UNKNOWN
+    stays UNKNOWN. `default` replaces only the default.
     """
     axis = data.draw(ANY_AXIS)
     a, model = data.draw(pairs(axis, ANY_VALUE))
-    function = unless_none(lambda v: not v if invert else bool(v))
+    function = unless_unknown(lambda v: not v if invert else bool(v))
     expected = combine(function, model)
     results = [a.to_bool(invert=invert)]
     results += [~a] if invert else [a.to_bool()]
     for result in results:
         assert same_items(result.items(), expected.points)
-        assert all(v is None or type(v) is bool for _, v in result)  # noqa: E721
+        assert all(v is UNKNOWN or type(v) is bool for _, v in result)  # noqa: E721
         assert exactly(result.default, expected.default)
 
     default = data.draw(ANY_VALUE)
     result = a.to_bool(invert=invert, default=default)
     assert same_items(result.items(), expected.points)
     assert exactly(result.default, default)
-
-
-@given(st.data(), st.booleans())
-def test_threshold(data, inclusive):
-    """`threshold` is whether the value is larger (or equal), and None
-    if that's not known. The limit can be another series.
-    """
-    axis = data.draw(ANY_AXIS)
-    values = NUMBER_OR_NONE
-    a, model = data.draw(pairs(axis, values))
-    b, model_b = data.draw(pairs(axis, values))
-    x = data.draw(values)
-
-    def function(v, limit):
-        if v is None or limit is None:
-            return None
-        return v >= limit if inclusive else v > limit
-
-    for limit, limit_model in ((x, constant(x)), (b, model_b)):
-        assert_operation(
-            lambda limit=limit: a.threshold(limit, inclusive=inclusive),
-            function,
-            [model, limit_model],
-            axis,
-        )
-    if not inclusive:
-        models = [model, constant(x)]
-        assert_operation(lambda: a.threshold(x), function, models, axis)
 
 
 # -- merging ----------------------------------------------------------------
@@ -430,47 +474,75 @@ def as_input(series, use_iterator):
     return iter(series) if use_iterator else series
 
 
-def known(values):
-    return [v for v in values if v is not None]
+class Refused(Exception):
+    """What the model does where merge(unknown="raise") raises."""
+
+
+def merged_value(operation, unknown):
+    """What `merge` has for a list of values."""
+
+    def function(values):
+        if operation is None:
+            return list(values)
+        known = [v for v in values if v is not UNKNOWN]
+        if len(known) == len(values):
+            return operation(values)
+        if unknown == "raise":
+            raise Refused
+        if unknown == "propagate" or not known:
+            return UNKNOWN
+        return operation(known)
+
+    return function
 
 
 OPERATIONS = {
-    "list": (None, list),
-    "length": (len, len),
-    "tuple": (tuple, tuple),
-    "strict_sum": (
-        operations.strict_sum,
-        lambda v: None if None in v else sum(v),
-    ),
-    "ignorant_sum": (operations.ignorant_sum, lambda v: sum(known(v))),
-    "ignorant max": (
-        decorators.ignorant(lambda v: max(v, default=None)),
-        lambda v: max(known(v), default=None),
-    ),
-    "never known": (lambda v: None, lambda v: None),
+    "list": None,
+    "length": len,
+    "tuple": tuple,
+    "sum": sum,
+    "max": max,
+    "never known": lambda v: UNKNOWN,
 }
 
 
-@given(st.data(), st.sampled_from(sorted(OPERATIONS)), st.booleans())
-def test_merge(data, name, use_iterator):
+@given(
+    st.data(),
+    st.sampled_from(sorted(OPERATIONS)),
+    st.sampled_from(["raise", "exclude", "propagate"]),
+    st.booleans(),
+)
+def test_merge(data, name, unknown, use_iterator):
     """`merge` has at each time the list of all values, or the operation
-    of that list, and so does the default.
+    of that list, and so does the default. Where one is UNKNOWN, the
+    operation gets the known ones with unknown="exclude", the result is
+    UNKNOWN with "propagate", and it's an error with "raise".
     """
-    operation, function = OPERATIONS[name]
+    operation = OPERATIONS[name]
+    function = merged_value(operation, unknown)
     axis = data.draw(ANY_AXIS)
-    needs_numbers = "sum" in name or "max" in name
-    values = numbers(none=True) if needs_numbers else ANY_VALUE
+    values = numbers(unknown=True) if name in ("sum", "max") else ANY_VALUE
     series, models = data.draw(many_pairs(axis, values))
-    expected = combine(lambda *values: function(list(values)), *models)
+    try:
+        expected = combine(lambda *values: function(list(values)), *models)
+    except Refused:
+        with pytest.raises(ValueError, match="UNKNOWN"):
+            TimeSeries.merge(series, operation=operation, unknown=unknown)
+        return
+    except ValueError:  # max of nothing
+        return
 
     full = TimeSeries.merge(
-        as_input(series, use_iterator), compact=False, operation=operation
+        as_input(series, use_iterator), operation=operation, unknown=unknown
     )
     assert same_items(full.items(), expected.points)
     assert same(full.default, expected.default)
 
     result = TimeSeries.merge(
-        as_input(series, use_iterator), operation=operation
+        as_input(series, use_iterator),
+        compact=True,
+        operation=operation,
+        unknown=unknown,
     )
     assert set(result._d.keys()) <= set(expected.times())
     assert same(result.default, expected.default)
@@ -485,16 +557,17 @@ def test_merge(data, name, use_iterator):
 @given(st.data(), st.booleans())
 def test_merge_that_fails(data, compact):
     """An operation that fails for the values at any time is an error,
-    but not if it's because a default is None.
+    also if it's for the defaults.
     """
     axis = data.draw(ANY_AXIS)
-    values = st.sampled_from([0, 1, 2, 3, None, "a"])
+    values = st.sampled_from([0, 1, 2, 3, None, "a", UNKNOWN])
     series, models = data.draw(many_pairs(axis, values, max_size=3))
     assert_operation(
         lambda: TimeSeries.merge(series, compact=compact, operation=sum),
-        lambda *values: sum(values),
+        lambda *values: merged_value(sum, "propagate")(values),
         models,
         axis,
+        compact,
     )
 
 
@@ -550,49 +623,22 @@ def test_count_by_value(data, use_iterator):
             assert counts[time] == [m.at(time) for m in models].count(value)
 
 
-# -- decorators and operations ----------------------------------------------
+# -- shift and the rules together ------------------------------------------
 
 
-@given(
-    st.lists(numbers(none=True), max_size=6),
-    st.sampled_from([list, tuple, iter]),
-    st.integers(-3, 3),
-)
-def test_decorators(values, kind, start):
-    """`ignorant` leaves out None, and `strict` gives None if there is
-    any. Other arguments go to the function.
+@given(st.data(), st.integers(-3, 3))
+def test_shift(data, n):
+    """`shift` moves every measurement by the same time, and keeps the
+    values and the default.
     """
-
-    def total(numbers, start=0):
-        """Docs."""
-        return sum(numbers, start)
-
-    known_values = [v for v in values if v is not None]
-    complete = len(known_values) == len(values)
-    for ignorant, strict in (
-        (decorators.ignorant(total), decorators.strict(total)),
-        (traces.operations.ignorant_sum, traces.operations.strict_sum),
-    ):
-        assert ignorant(kind(values)) == sum(known_values)
-        assert ignorant(kind(values), start) == sum(known_values, start)
-        assert ignorant(kind(values), start=start) == sum(known_values, start)
-        if complete:
-            assert strict(kind(values)) == sum(values)
-            assert strict(kind(values), start) == sum(values, start)
-            assert strict(kind(values), start=start) == sum(values, start)
-        else:
-            assert strict(kind(values)) is None
-            assert strict(kind(values), start) is None
-    assert decorators.ignorant(total).__doc__ == "Docs."
-    assert decorators.strict(total).__name__ == "total"
-
-
-@given(numbers(none=True), numbers(none=True))
-def test_unknown_if_none(x, y):
-    """`unknown_if_none` gives None if either of two values is None."""
-    function = operations.unknown_if_none(operator.sub)
-    expected = None if x is None or y is None else x - y
-    assert exactly(function(x, y), expected)
+    axis = data.draw(axes([*NUMBER_AXES, "naive datetime", "utc datetime"]))
+    a, model = data.draw(pairs(axis, ANY_VALUE))
+    delta = n * axis.unit
+    expected = Model([(t + delta, v) for t, v in model.points], model.default)
+    result = a.shift(delta)
+    assert same_items(result.items(), expected.points)
+    assert same(result.default, model.default)
+    assert same_items(a.items(), model.points)
 
 
 @given(st.data())
@@ -608,3 +654,12 @@ def test_operators_together(data):
     assert ((a // 3) * 3 + a % 3)[time] == a[time]
     assert (~(a & b))[time] == (~a | ~b)[time]
     assert (a ^ b)[time] == ((a | b) & ~(a & b))[time]
+    assert (a < b)[time] == (~(a >= b))[time] == (b > a)[time]
+    assert (a <= b)[time] == (a.lt(b) | a.eq(b))[time]
+    # and the same for UNKNOWN, as far as the answer doesn't depend on it
+    flags = st.sampled_from([True, False, UNKNOWN])
+    p, _ = data.draw(pairs(axis, flags))
+    q, _ = data.draw(pairs(axis, flags))
+    assert (~(p & q))[time] is (~p | ~q)[time]
+    assert (~(p | q))[time] is (~p & ~q)[time]
+    assert (p & ~p | True)[time] is True

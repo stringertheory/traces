@@ -15,7 +15,7 @@ import pytest
 from hypothesis import assume, given
 from hypothesis import strategies as st
 
-from traces import TimeSeries, inf, utils
+from traces import UNKNOWN, TimeSeries, inf, infinity, utils
 from traces.timeseries import day_of_week, hour_of_day
 
 from . import reference_model as model_of
@@ -27,6 +27,7 @@ from .strategies_external import (
     NEW_YORK,
     NUMBER_AXES,
     REAL_TIME_AXES,
+    UNKNOWN_OPTIONS,
     UTC,
     ZONE_AXES,
     any_values,
@@ -43,6 +44,7 @@ from .strategies_external import (
 from .strategies_external import optional_masks as optional_clock_masks
 from .strategies_external import pairs as clock_pairs
 
+REFUSED = object()
 UNITS = ["years", "months", "weeks", "days", "hours", "minutes", "seconds"]
 # in the order of the clock, which is what iterating and looking up go by
 ORDERED_AXES = [name for name in EVERY_AXIS if name not in ZONE_AXES]
@@ -87,17 +89,45 @@ def optional_masks(axis):
     return optional_clock_masks(axis).map(_with_real_times)
 
 
-def resolve(model, start, end, mask=None):
-    """The boundaries in UTC when some are None, or skip if there are
-    none.
-    """
-    if start is None and end is None and mask is not None:
-        return mask.times()[0], mask.times()[-1]
-    assume(model.points or None not in (start, end))
+def resolve(start, end):
+    """The boundaries in UTC, where None is the beginning or end of time."""
     return (
-        model.times()[0] if start is None else real(start),
-        model.times()[-1] if end is None else real(end),
+        None if start is None else real(start),
+        None if end is None else real(end),
     )
+
+
+def bound(time):
+    """A time from traces in UTC, and None for an infinite one."""
+    return None if infinity.is_infinite(time) else real(time)
+
+
+def expected_or_refused(function):
+    """What the model gives, or REFUSED if it raises a ValueError: no
+    answer for an infinite time, or UNKNOWN time that isn't allowed.
+    """
+    try:
+        return function()
+    except ValueError:
+        return REFUSED
+
+
+def is_refused(expected, function):
+    """If the model refused, check that traces raises a ValueError."""
+    if expected is not REFUSED:
+        return False
+    with pytest.raises(ValueError):
+        function()
+    return True
+
+
+def is_backwards(function, start, end):
+    """If start >= end, check that `function` raises a ValueError."""
+    if None in (start, end) or start < end:
+        return False
+    with pytest.raises(ValueError):
+        function()
+    return True
 
 
 def first_time(ts, start, mask=None):
@@ -106,15 +136,6 @@ def first_time(ts, start, mask=None):
         source = ts if mask is None else mask
         return min(source._d, key=real)
     return start
-
-
-def is_refused(function, start, end):
-    """If start >= end, check that `function` raises a ValueError."""
-    if start < end:
-        return False
-    with pytest.raises(ValueError):
-        function()
-    return True
 
 
 def as_seconds(duration):
@@ -206,43 +227,39 @@ def bins_of(axis, start, end, unit, n_units=1):
 @given(st.data())
 def test_iterperiods(data):
     """The periods are the stretches between measurements, cut at start
-    and end.
+    and end, and infinite without them.
     """
     axis = data.draw(axes(ORDERED_AXES))
     ts, model = data.draw(pairs(axis, any_values()))
     window = data.draw(windows(axis, optional=True))
-    start, end = resolve(model, *window)
-    if is_refused(lambda: list(ts.iterperiods(*window)), start, end):
+    start, end = resolve(*window)
+    compact = data.draw(st.booleans())
+    if is_backwards(lambda: list(ts.iterperiods(*window)), start, end):
         return
-    result = [(real(a), real(b), v) for a, b, v in ts.iterperiods(*window)]
-    assert same_items(result, model.periods(start, end))
+    result = [
+        (bound(a), bound(b), v)
+        for a, b, v in ts.iterperiods(*window, compact=compact)
+    ]
+    expected = model.periods(start, end)
+    if compact:
+        joined = []
+        for period in expected:
+            if joined and same(joined[-1][2], period[2]):
+                joined[-1] = (joined[-1][0], period[1], period[2])
+            else:
+                joined.append(period)
+        expected = joined
+    assert same_items(result, expected)
 
-
-@given(st.data())
-def test_iterperiods_with_value(data):
-    """`value` keeps the periods equal to a constant, or for which a
-    function returns something truthy.
-    """
-    axis = data.draw(axes(ORDERED_AXES))
-    ts, model = data.draw(pairs(axis, any_values()))
-    start, end = data.draw(windows(axis))
-    periods = model.periods(real(start), real(end))
-
-    def matching(value):
-        result = ts.iterperiods(start, end, value=value)
-        return [(real(a), real(b), v) for a, b, v in result]
-
+    # the periods with a value, which can be None or UNKNOWN
+    periods = model.periods(start, end)
     constant = data.draw(st.sampled_from([v for _, _, v in periods]))
-    assume(constant is not None)
     assert same_items(
-        matching(constant),
-        [p for p in periods if p[2] == constant],
-    )
-
-    cut = data.draw(st.sampled_from([t for t, _, _ in periods]))
-    assert same_items(
-        matching(lambda t0, t1, v: v or real(t0) == cut),
-        [p for p in periods if p[2] or p[0] == cut],
+        [
+            (bound(a), bound(b), v)
+            for a, b, v in ts.iterperiods(*window, value=constant)
+        ],
+        [p for p in periods if same(p[2], constant)],
     )
 
 
@@ -292,65 +309,130 @@ def test_start_not_before_end(call, ends):
 @given(st.data())
 def test_distribution(data):
     """The distribution has the time spent at each value where the mask is
-    truthy, or the fraction of the time.
+    truthy, or the fraction of the time. Without start or end the time is
+    infinite, so there is no answer unless the mask makes it finite. Time
+    at which the value or the mask is UNKNOWN is refused, left out or
+    counted as UNKNOWN.
     """
     axis = data.draw(axes(EVERY_AXIS))
     ts, model = data.draw(pairs(axis, any_values()))
     window = data.draw(windows(axis, optional=True))
     mask, mask_model = data.draw(optional_masks(axis))
-    start, end = resolve(model, *window, mask_model)
+    unknown = data.draw(st.sampled_from(UNKNOWN_OPTIONS))
+    start, end = resolve(*window)
 
     def calculate(normalized):
-        return ts.distribution(*window, normalized=normalized, mask=mask)
+        return ts.distribution(
+            *window, normalized=normalized, mask=mask, unknown=unknown
+        )
 
-    if is_refused(lambda: calculate(False), start, end):
+    if is_backwards(lambda: calculate(False), start, end):
         return
-    expected = model.distribution(start, end, mask_model)
+    expected = expected_or_refused(
+        lambda: model.distribution(start, end, mask_model, unknown=unknown)
+    )
+    if is_refused(expected, lambda: calculate(False)):
+        return
     assert same_histogram(calculate(False), expected)
     assert same_histogram(calculate(True), expected, normalized=True)
 
 
 @given(st.data())
-def test_distribution_linear(data):
-    """With linear interpolation, each period counts at its average."""
+def test_mean(data):
+    """The mean is weighted by time, also with linear interpolation, where
+    each period counts at its average. It's UNKNOWN if part of the time
+    is and that's asked for, or if no time is left.
+    """
     axis = data.draw(axes(EVERY_AXIS))
-    ts, model = data.draw(pairs(axis, numbers(nan=True)))
+    ts, model = data.draw(pairs(axis, numbers(unknown=True, nan=True)))
     window = data.draw(windows(axis, optional=True))
     mask, mask_model = data.draw(optional_masks(axis))
-    start, end = resolve(model, *window, mask_model)
+    unknown = data.draw(st.sampled_from(UNKNOWN_OPTIONS))
+    linear = axis.name in ORDERED_AXES and data.draw(st.booleans())
+    interpolate = "linear" if linear else "previous"
+    start, end = resolve(*window)
 
     def calculate():
-        return ts.distribution(
-            *window, normalized=False, mask=mask, interpolate="linear"
+        return ts.mean(
+            *window, mask=mask, interpolate=interpolate, unknown=unknown
         )
 
-    if is_refused(calculate, start, end):
+    if is_backwards(calculate, start, end):
         return
-    weights = model.weights(start, end, mask_model, linear=True)
-    scale = largest([ts.default, *ts._d.values()])
-    assert same_histogram(calculate(), add_up(weights), scale=scale)
-    assert close(
-        ts.mean(*window, mask=mask, interpolate="linear"),
-        weighted_mean(weights),
-        scale,
+    weights = expected_or_refused(
+        lambda: model.weights(start, end, mask_model, linear, unknown)
     )
+    if is_refused(weights, calculate):
+        return
+    scale = largest([ts.default, *ts._d.values()])
+    assert close(calculate(), weighted_mean(weights), scale)
+    if linear:
+        distribution = ts.distribution(
+            *window,
+            normalized=False,
+            mask=mask,
+            interpolate="linear",
+            unknown=unknown,
+        )
+        assert same_histogram(distribution, add_up(weights), scale=scale)
 
 
 @given(st.data())
-def test_mean(data):
-    """The mean is weighted by time and leaves out None."""
-    axis = data.draw(axes(EVERY_AXIS))
-    ts, model = data.draw(pairs(axis, numbers(none=True, nan=True)))
+def test_all_and_any(data):
+    """Whether the value is truthy at all or some times, where UNKNOWN only
+    matters if the answer depends on it.
+    """
+    axis = data.draw(axes(ORDERED_AXES))
+    ts, model = data.draw(pairs(axis, any_values()))
     window = data.draw(windows(axis, optional=True))
-    mask, mask_model = data.draw(optional_masks(axis))
-    start, end = resolve(model, *window, mask_model)
-    if is_refused(lambda: ts.mean(*window, mask=mask), start, end):
+    unknown = data.draw(st.sampled_from(UNKNOWN_OPTIONS))
+    start, end = resolve(*window)
+    for name in ("all", "any"):
+
+        def calculate(name=name):
+            return getattr(ts, name)(*window, unknown=unknown)
+
+        if is_backwards(calculate, start, end):
+            return
+        expected = expected_or_refused(
+            lambda name=name: getattr(model, name)(start, end, unknown)
+        )
+        if not is_refused(expected, calculate):
+            assert calculate() is expected
+
+
+@given(st.data())
+def test_measured_span(data):
+    """From the first to the last measurement in real time, which gives
+    reductions a finite range. A series without measurements has none.
+    """
+    axis = data.draw(axes(ORDERED_AXES))
+    ts, model = data.draw(pairs(axis, numbers()))
+    if not model.points:
+        with pytest.raises(ValueError):
+            ts.measured_span()
         return
-    assert close(
-        ts.mean(*window, mask=mask),
-        model.mean(start, end, mask_model),
-        largest([ts.default, *ts._d.values()]),
-    )
+    span = ts.measured_span()
+    assert set(span) == {"start", "end"}
+    times = [real(t) for t in model.times()]
+    assert real(span["start"]) == min(times)
+    assert real(span["end"]) == max(times)
+    if span["start"] != span["end"]:
+        assert same(ts.mean(**span), ts.mean(span["start"], span["end"]))
+
+
+@given(st.data())
+def test_unknown_intervals_and_is_known(data):
+    """Where the value is UNKNOWN, and a series of whether it's known."""
+    axis = data.draw(axes(ORDERED_AXES))
+    ts, model = data.draw(pairs(axis, numbers(unknown=True)))
+    window = data.draw(windows(axis, optional=True))
+    start, end = resolve(*window)
+    result = [(bound(a), bound(b)) for a, b in ts.unknown_intervals(*window)]
+    assert result == model.unknown_intervals(start, end)
+    known = ts.is_known()
+    assert known.default is (model.default is not UNKNOWN)
+    assert [v for _, v in known] == [v is not UNKNOWN for _, v in model.points]
 
 
 @given(st.data())
@@ -358,14 +440,19 @@ def test_numpy_values(data):
     """Numbers from an array don't wrap around, as they do in numpy when
     they get too large for their type.
     """
-    axis = data.draw(axes(EVERY_AXIS))
-    ts, model = data.draw(pairs(axis, numpy_numbers()))
+    axis = data.draw(axes(ORDERED_AXES))
+    ts, model = data.draw(pairs(axis, numpy_numbers(), defaults=numbers()))
     start, end = data.draw(windows(axis))
     scale = largest([ts.default, *ts._d.values()])
     expected = model.mean(real(start), real(end))
     assert close(ts.mean(start, end), expected, scale)
     distribution = ts.distribution(start, end, normalized=False)
     assert close(distribution.mean(), expected, scale)
+    assert close(
+        ts.mean(start, end, interpolate="linear"),
+        weighted_mean(model.weights(real(start), real(end), linear=True)),
+        scale,
+    )
 
     period = real(end) - real(start)
     assert close(
@@ -374,25 +461,13 @@ def test_numpy_values(data):
         scale,
     )
     if axis.name in CALENDAR_AXES and axis.name != "mixed offset":
-        result = ts.sample_interval(period, start, end)
-        check_intervals(result, model, [real(start), real(end)], "mean", scale)
-
-
-@given(st.data())
-def test_numpy_values_linear(data):
-    """The same for linear interpolation."""
-    axis = data.draw(axes(ORDERED_AXES))
-    ts, model = data.draw(pairs(axis, numpy_numbers()))
-    start, end = data.draw(windows(axis))
-    scale = largest([ts.default, *ts._d.values()])
-    assert close(
-        ts.mean(start, end, interpolate="linear"),
-        weighted_mean(model.weights(real(start), real(end), linear=True)),
-        scale,
-    )
-    for t in (start, end):
-        assert close(
-            ts.get(t, interpolate="linear"), model.linear_at(real(t)), scale
+        check_intervals(
+            lambda: ts.sample_interval(period, start, end),
+            model,
+            [real(start), real(end)],
+            "mean",
+            "raise",
+            scale,
         )
 
 
@@ -401,9 +476,9 @@ def test_large_integers_give_the_same_as_small_ones(data):
     """The mean and distribution don't change if the times are shifted."""
     shift = data.draw(st.sampled_from([10**18, 1700000000000000001, -(2**63)]))
     axis = data.draw(axes(["int"]))
-    ts, _ = data.draw(pairs(axis, numbers(), min_size=1))
+    ts, _ = data.draw(pairs(axis, numbers(), defaults=numbers(), min_size=1))
     start, end = data.draw(windows(axis))
-    shifted = TimeSeries({t + shift: v for t, v in ts}, default=ts.default)
+    shifted = ts.shift(shift)
     window = start + shift, end + shift
     assert shifted.mean(*window) == ts.mean(start, end)
     assert shifted.distribution(*window) == ts.distribution(start, end)
@@ -420,7 +495,7 @@ def test_large_integers_give_the_same_as_small_ones(data):
 @given(st.data())
 def test_n_points(data):
     """Each measurement in the masked time counts once. The ends of a
-    stretch count if asked for.
+    stretch count if asked for. Without start and end, that's all time.
     """
     axis = data.draw(axes(ORDERED_AXES))
     ts, model = data.draw(pairs(axis, any_values()))
@@ -430,28 +505,21 @@ def test_n_points(data):
         "include_start": data.draw(st.booleans()),
         "include_end": data.draw(st.booleans()),
     }
-    start, end = resolve(model, *window, mask_model)
-    assume(model.points)
-    if is_refused(lambda: ts.n_points(*window, mask=mask), start, end):
+    start, end = resolve(*window)
+
+    def calculate(normalized=False):
+        return ts.n_points(*window, mask=mask, normalized=normalized, **include)
+
+    if is_backwards(calculate, start, end):
         return
-    expected = model.n_points(start, end, mask_model, **include)
-    assert ts.n_points(*window, mask=mask, **include) == expected
-    assert close(
-        ts.n_points(*window, mask=mask, normalized=True, **include),
-        Fraction(expected, len(model.points)),
+    expected = expected_or_refused(
+        lambda: model.n_points(start, end, mask_model, **include)
     )
-
-
-@given(st.data())
-def test_n_points_without_boundaries(data):
-    """Without start and end every measurement in the mask counts."""
-    axis = data.draw(axes(ORDERED_AXES))
-    ts, model = data.draw(pairs(axis, any_values()))
-    assert ts.n_points() == len(model.points)
-    mask, mask_model = data.draw(optional_masks(axis))
-    if mask is not None:
-        expected = sum(bool(mask_model.at(t)) for t in model.times())
-        assert ts.n_points(mask=mask) == expected
+    if is_refused(expected, calculate):
+        return
+    assert calculate() == expected
+    if model.points:
+        assert close(calculate(True), Fraction(expected, len(model.points)))
 
 
 # -- sampling ---------------------------------------------------------------
@@ -473,38 +541,38 @@ def sampling(draw, axis, start, end, high=9):
 @given(st.data())
 def test_sample(data):
     """There is a sample at start + k * period, up to and including end,
-    starting again in each stretch of the mask.
+    starting again in each stretch of the mask. That needs a finite time.
+    Linear samples are on the line between two measurements.
     """
     axis = data.draw(axes(EVERY_AXIS))
-    ts, model = data.draw(pairs(axis, any_values()))
+    ts, model = data.draw(pairs(axis, numbers(unknown=True)))
     window = data.draw(windows(axis, optional=True))
     mask, mask_model = data.draw(optional_masks(axis))
-    start, end = resolve(model, *window, mask_model)
-    assume(start < end)
-    argument, period = data.draw(sampling(axis, start, end))
-    times = model.sample_times(period, start, end, mask_model)
-    result = ts.sample(argument, *window, mask=mask)
-    assert same_items(
-        [(real(t), v) for t, v in result],
-        [(t, model.at(t)) for t in times],
+    linear = mask is None and data.draw(st.booleans())
+    start, end = resolve(*window)
+    if is_backwards(lambda: ts.sample(axis.unit, *window), start, end):
+        return
+    stretches = expected_or_refused(
+        lambda: model.known_stretches(start, end, mask_model)
     )
-
-
-@given(st.data())
-def test_sample_linear(data):
-    """Linear samples are on the line between two measurements."""
-    axis = data.draw(axes(EVERY_AXIS))
-    ts, model = data.draw(pairs(axis, numbers()))
-    window = data.draw(windows(axis, optional=True))
-    start, end = resolve(model, *window)
-    assume(start < end)
-    argument, period = data.draw(sampling(axis, start, end))
-    times = model.sample_times(period, start, end)
-    result = ts.sample(argument, *window, interpolate="linear")
-    scale = largest([ts.default, *ts._d.values()])
+    if stretches is not REFUSED and any(
+        None in stretch for stretch in stretches
+    ):
+        stretches = REFUSED
+    if is_refused(stretches, lambda: ts.sample(axis.unit, *window, mask=mask)):
+        return
+    assume(stretches)
+    argument, period = data.draw(
+        sampling(axis, stretches[0][0], stretches[-1][1])
+    )
+    times = model.sample_times(period, start, end, mask_model)
+    interpolate = "linear" if linear else "previous"
+    result = ts.sample(argument, *window, mask=mask, interpolate=interpolate)
     assert [real(t) for t, _ in result] == times
+    scale = largest([ts.default, *ts._d.values()])
     for t, (_, value) in zip(times, result, strict=True):
-        assert close(value, model.linear_at(t), scale)
+        expected = model.linear_at(t) if linear else model.at(t)
+        assert close(value, expected, scale)
 
 
 @given(st.data(), st.floats(0.01, 1e6))
@@ -535,12 +603,12 @@ def test_sample_by_seconds(data, seconds):
 def test_sample_float_times_by_a_fraction():
     """Rounding errors don't add up, whatever the type of the period."""
     ts = TimeSeries({0.7: 1, 2.7: 2})
-    assert ts.sample(Fraction(1, 10))[-1] == (2.7, 2)
+    assert ts.sample(Fraction(1, 10), 0.7, 2.7)[-1] == (2.7, 2)
 
 
 def test_sample_just_before_the_end():
     """0.7 + 2 * 0.1 is less than 0.9 by rounding, but it's the end."""
-    assert TimeSeries({0.7: 1, 0.9: 5}).sample(0.1)[-1] == (0.9, 5)
+    assert TimeSeries({0.7: 1, 0.9: 5}).sample(0.1, 0.7, 0.9)[-1] == (0.9, 5)
 
 
 def exact_model(model):
@@ -554,14 +622,15 @@ def test_moving_average(data):
     the samples.
     """
     axis = data.draw(axes(EVERY_AXIS))
-    # rounding errors move the ends of the window a tiny bit, and then None
-    # can become the value on the other side
-    none = axis.name != "decimal float"
-    ts, model = data.draw(pairs(axis, numbers(none=none, nan=none)))
-    given_window = data.draw(windows(axis, optional=True))
-    start, end = resolve(model, *given_window)
-    assume(start < end)
-    argument, period = data.draw(sampling(axis, start, end))
+    # rounding errors move the ends of the window a tiny bit, and then
+    # UNKNOWN can become the value on the other side
+    unknown_values = axis.name != "decimal float"
+    ts, model = data.draw(
+        pairs(axis, numbers(unknown=unknown_values, nan=unknown_values))
+    )
+    start, end = data.draw(windows(axis))
+    real_start, real_end = real(start), real(end)
+    argument, period = data.draw(sampling(axis, real_start, real_end))
     size = data.draw(st.none() | st.integers(1, 8))
     width = period if size is None else axis.duration(size)
     placement = data.draw(st.sampled_from(["left", "center", "right"]))
@@ -569,34 +638,50 @@ def test_moving_average(data):
         assume(width / 2 * 2 == width)
         assume(axis.name != "date" or width.days % 2 == 0)
     pandas = data.draw(st.booleans())
+    unknown = data.draw(st.sampled_from(UNKNOWN_OPTIONS))
 
-    result = ts.moving_average(
-        argument,
-        None if size is None else width,
-        *given_window,
-        placement=placement,
-        pandas=pandas,
+    def calculate():
+        return ts.moving_average(
+            argument,
+            None if size is None else width,
+            start,
+            end,
+            placement=placement,
+            pandas=pandas,
+            unknown=unknown,
+        )
+
+    times = model.sample_times(period, real_start, real_end)
+    exact_times, exact_width, exact = times, width, model
+    if axis.name in NUMBER_AXES:
+        exact = exact_model(model)
+        exact_times = [number(t) for t in times]
+        exact_width = number(width)
+    offset = {
+        "left": 0 * exact_width,
+        "center": exact_width / 2,
+        "right": exact_width,
+    }
+    expected = expected_or_refused(
+        lambda: [
+            exact.mean(
+                t - offset[placement],
+                t - offset[placement] + exact_width,
+                unknown=unknown,
+            )
+            for t in exact_times
+        ]
     )
-
-    times = model.sample_times(period, start, end)
+    if is_refused(expected, calculate):
+        return
+    result = calculate()
     if pandas:
         assert [real(t) for t in result.index] == times
         result = list(zip(times, result.tolist(), strict=True))
     assert [real(t) for t, _ in result] == times
-
-    if axis.name in NUMBER_AXES:
-        model = exact_model(model)
-        times = [number(t) for t in times]
-        width = number(width)
     scale = largest([ts.default, *ts._d.values()])
-    for t, (_, value) in zip(times, result, strict=True):
-        t0 = {"left": t, "center": t - width / 2, "right": t - width}[placement]
-        expected = model.mean(t0, t0 + width)
-        if pandas and expected is None:
-            # pandas turns None into NaN if the others are numbers
-            assert pd.isna(value)
-        else:
-            assert close(value, expected, scale)
+    for (_, value), mean in zip(result, expected, strict=True):
+        assert close(value, mean, scale)
 
 
 def test_moving_average_of_large_floats():
@@ -604,7 +689,7 @@ def test_moving_average_of_large_floats():
     measurement.
     """
     ts = TimeSeries({1e16: 10, 1e16 + 2: 0}, default=0)
-    assert ts.moving_average(2)[0] == (1e16, 5)
+    assert ts.moving_average(2, start=1e16, end=1e16 + 2)[0] == (1e16, 5)
 
 
 FIRST = datetime.datetime(2020, 11, 1, 1, 50, tzinfo=NEW_YORK)
@@ -614,7 +699,7 @@ SECOND = datetime.datetime(2020, 11, 1, 1, 10, tzinfo=NEW_YORK, fold=1)
 @pytest.mark.parametrize("method", ["moving_average", "sample_interval"])
 def test_from_one_repeated_hour_to_the_next(method):
     """There are 20 minutes from 1:50 to the second 1:10."""
-    ts = TimeSeries({FIRST: 1, SECOND: 1})
+    ts = TimeSeries({FIRST: 1, SECOND: 1}, default=1)
     result = getattr(ts, method)(600, start=FIRST, end=SECOND)
     assert len(result) == {"moving_average": 3, "sample_interval": 2}[method]
 
@@ -622,7 +707,7 @@ def test_from_one_repeated_hour_to_the_next(method):
 def test_hour_of_day_in_the_repeated_hour():
     """All of these 20 minutes are in hour 1."""
     ts = TimeSeries({FIRST: 1, SECOND: 1})
-    result = dict(ts.distribution_by_hour_of_day())
+    result = dict(ts.distribution_by_hour_of_day(**ts.measured_span()))
     assert dict(result[1].items()) == {1: 1}
 
 
@@ -637,53 +722,79 @@ def test_real_time_without_measurements():
 
 
 def test_bin_time_zone_with_an_end_and_a_mask():
-    """The first measurement is the start, so it has the time zone."""
+    """The bins are in the time zone of the start."""
     day = timedelta(days=1)
     start = datetime.datetime(2020, 1, 1)
     mask = TimeSeries({start.replace(tzinfo=UTC): 1}, default=1)
     start = start.replace(tzinfo=NEW_YORK)
     ts = TimeSeries({start: 1, start + day: 2})
-    assert list(ts.bin("days", end=start + day, mask=mask)) == [start]
+    assert list(ts.bin("days", start=start, end=start + day, mask=mask)) == [
+        start
+    ]
 
 
-def check_intervals(result, model, index, operation, scale):
-    """Compare the result of `sample_interval` for the times `index`."""
-    assert len(result) == len(index) - 1
-    assert [real(t) for t in result.index] == index[:-1]
-    for value, t0, t1 in zip(result, index, index[1:], strict=False):
+def expected_intervals(model, index, operation, unknown):
+    """What `sample_interval` gives for the intervals between the times of
+    `index`, which raises Unknown if a value is UNKNOWN and that's not
+    allowed.
+    """
+    result = []
+    for t0, t1 in zip(index, index[1:], strict=False):  # noqa: RUF007
         weights = [
-            (v, n) for v, n in model.weights(t0, t1) if v is not None and n
+            (v, n) for v, n in model.weights(t0, t1, unknown=unknown) if n
         ]
-        if not weights:
-            assert math.isnan(value)
+        if model_of.is_unknown(weights):
+            result.append(UNKNOWN)
         elif operation == "mean":
-            assert close(value, weighted_mean(weights), scale)
+            result.append(weighted_mean(weights))
         else:
             function = {"max": max, "min": min}[operation]
-            assert close(value, function(v for v, _ in weights))
+            result.append(function(v for v, _ in weights))
+    return result
+
+
+def check_intervals(calculate, model, index, operation, unknown, scale):
+    """Compare the result of `sample_interval` for the times `index`."""
+    expected = expected_or_refused(
+        lambda: expected_intervals(model, index, operation, unknown)
+    )
+    if is_refused(expected, calculate):
+        return
+    result = calculate()
+    assert [real(t) for t in result.index] == index[:-1]
+    for value, mean in zip(result, expected, strict=True):
+        assert close(value, mean, scale)
 
 
 @given(st.data())
 def test_sample_interval(data):
     """The mean, largest or smallest value in each whole period."""
     axis = data.draw(axes(CALENDAR_AXES + ZONE_AXES + REAL_TIME_AXES))
-    ts, model = data.draw(pairs(axis, numbers(none=True)))
-    window = data.draw(windows(axis, optional=True))
-    start, end = resolve(model, *window)
-    assume(start < end)
+    ts, model = data.draw(pairs(axis, numbers(unknown=True)))
+    window = data.draw(windows(axis))
+    start, end = resolve(*window)
     argument, period = data.draw(sampling(axis, start, end))
     operation = data.draw(st.sampled_from(["mean", "max", "min"]))
-    result = ts.sample_interval(argument, *window, operation=operation)
+    unknown = data.draw(st.sampled_from(UNKNOWN_OPTIONS))
     scale = largest([ts.default, *ts._d.values()])
     index = model.sample_times(period, start, end)
-    check_intervals(result, model, index, operation, scale)
+    check_intervals(
+        lambda: ts.sample_interval(
+            argument, *window, operation=operation, unknown=unknown
+        ),
+        model,
+        index,
+        operation,
+        unknown,
+        scale,
+    )
 
 
 @given(st.data())
 def test_sample_interval_with_index(data):
     """The same for the intervals between the times of an index."""
     axis = data.draw(axes(CALENDAR_AXES + ZONE_AXES + REAL_TIME_AXES))
-    ts, model = data.draw(pairs(axis, numbers(none=True)))
+    ts, model = data.draw(pairs(axis, numbers(unknown=True)))
     ticks = data.draw(
         st.lists(st.integers(-3, 15), min_size=2, max_size=6, unique=True)
     )
@@ -693,9 +804,18 @@ def test_sample_interval_with_index(data):
         zone = data.draw(st.sampled_from([UTC, zone_of(axis, index[0])]))
         given_index = given_index.tz_convert(zone)
     operation = data.draw(st.sampled_from(["mean", "max", "min"]))
-    result = ts.sample_interval(idx=given_index, operation=operation)
+    unknown = data.draw(st.sampled_from(UNKNOWN_OPTIONS))
     scale = largest([ts.default, *ts._d.values()])
-    check_intervals(result, model, index, operation, scale)
+    check_intervals(
+        lambda: ts.sample_interval(
+            idx=given_index, operation=operation, unknown=unknown
+        ),
+        model,
+        index,
+        operation,
+        unknown,
+        scale,
+    )
 
 
 def test_sample_interval_with_different_offsets():
@@ -704,7 +824,7 @@ def test_sample_interval_with_different_offsets():
     start = datetime.datetime(2020, 1, 1, tzinfo=utc)
     end = (start + timedelta(hours=2)).astimezone(NEW_YORK)
     ts = TimeSeries({start: 1, end: 2})
-    assert ts.sample_interval(3600).tolist() == [1, 1]
+    assert ts.sample_interval(3600, start, end).tolist() == [1, 1]
 
 
 # -- bins -------------------------------------------------------------------
@@ -722,27 +842,48 @@ def bin_sizes(draw, axis, start, end, limit=30):
     return unit, n_units
 
 
-def check_bins(axis, result, model, start, end, mask, unit, n_units, transform):
+def expected_bins(model, bins, start, end, mask, transform, unknown):
+    """What `bin` gives for each of the bins in `bins`."""
+    result = []
+    for b0, b1 in bins:
+        arguments = (max(start, b0), min(end, b1), mask)
+        if transform == "n_points":
+            result.append(model.n_points(*arguments))
+        else:
+            rows = model.weights(*arguments, unknown=unknown)
+            if transform == "mean":
+                rows = weighted_mean(rows)
+            result.append(rows)
+    return result
+
+
+def check_bins(axis, calculate, model, window, mask, size, transform, unknown):
     """Compare the result of `bin`."""
-    expected = bins_of(axis, start, end, unit, n_units)
-    assert [real(b) for b in result] == [b0 for b0, _ in expected]
+    start, end = window
+    bins = bins_of(axis, start, end, *size)
+    expected = expected_or_refused(
+        lambda: expected_bins(
+            model, bins, real(start), real(end), mask, transform, unknown
+        )
+    )
+    if is_refused(expected, calculate):
+        return
+    result = calculate()
+    assert [real(b) for b in result] == [b0 for b0, _ in bins]
     # still in the time zone of `start`
     for b0 in result:
         if getattr(b0, "tzinfo", None) is not None:
             clock = b0.replace(tzinfo=None, fold=0)
             assert clock == show_clock(axis, start, real(b0))
-    start, end = real(start), real(end)
-    for (b0, b1), value in zip(expected, result.values(), strict=True):
-        t0, t1 = max(start, b0), min(end, b1)
-        arguments = (t0, t1, mask)
+    if transform == "mean":
+        scale = largest([model.default, *(v for _, v in model.points)])
+    for value, rows in zip(result.values(), expected, strict=True):
         if transform == "distribution":
-            rows = model.distribution(*arguments)
-            assert same_histogram(value, rows)
+            assert same_histogram(value, add_up(rows))
         elif transform == "mean":
-            scale = largest([model.default, *(v for _, v in model.points)])
-            assert close(value, model.mean(*arguments), scale)
+            assert close(value, rows, scale)
         else:
-            assert value == model.n_points(*arguments)
+            assert value == rows
 
 
 BIN_AXES = (*CALENDAR_AXES, *ZONE_AXES, *REAL_TIME_AXES, "date")
@@ -755,19 +896,53 @@ def test_bin(data):
     """
     axis = data.draw(axes(BIN_AXES))
     transform = data.draw(st.sampled_from(["distribution", "mean", "n_points"]))
-    values = numbers(none=True) if transform == "mean" else any_values()
+    values = numbers(unknown=True) if transform == "mean" else any_values()
     ts, model = data.draw(pairs(axis, values))
-    window = data.draw(windows(axis, optional=True))
+    window = data.draw(windows(axis))
     mask, mask_model = data.draw(optional_masks(axis))
-    start, end = resolve(model, *window, mask_model)
-    assume(start < end)
+    unknown = data.draw(st.sampled_from(UNKNOWN_OPTIONS))
     # equal by the clock counts as no time at all
-    assume(window[0] is None or window[0] != window[1])
-    start = first_time(ts, window[0], None if window[1] else mask)
-    unit, n_units = data.draw(bin_sizes(axis, start, end))
-    result = ts.bin(unit, n_units, *window, mask=mask, transform=transform)
+    assume(window[0] != window[1])
+    size = data.draw(bin_sizes(axis, *window))
     check_bins(
-        axis, result, model, start, end, mask_model, unit, n_units, transform
+        axis,
+        lambda: ts.bin(
+            *size, *window, mask=mask, transform=transform, unknown=unknown
+        ),
+        model,
+        window,
+        mask_model,
+        size,
+        transform,
+        unknown,
+    )
+    if mask is None:
+        return
+    # without a window, the bins go from where the mask first counts to
+    # where it last does
+    stretches = mask_model.stretches()
+    if not stretches:
+        assert len(ts.bin(size[0], mask=mask)) == 0
+        return
+    first, last = stretches[0][0], stretches[-1][1]
+    if any(t is None or infinity.is_infinite(t) for t in (first, last)):
+        with pytest.raises(ValueError, match="infinite"):
+            ts.bin(*size, mask=mask, transform=transform, unknown=unknown)
+        return
+    options = {"mask": mask, "transform": transform, "unknown": unknown}
+    try:
+        expected = ts.bin(*size, first, last, **options)
+    except ValueError:
+        with pytest.raises(ValueError):
+            ts.bin(*size, **options)
+        return
+    assert same_bins(ts.bin(*size, **options), expected)
+
+
+def same_bins(a, b):
+    return list(a) == list(b) and all(
+        same(x, y) or x == y
+        for x, y in zip(a.values(), b.values(), strict=True)
     )
 
 
@@ -795,14 +970,11 @@ def test_bin_from_smaller_bins(data):
     """Bins added up from smaller ones are the same as direct ones."""
     axis = data.draw(axes(BIN_AXES))
     transform = data.draw(st.sampled_from(["distribution", "n_points"]))
-    ts, model = data.draw(pairs(axis, any_values()))
-    window = data.draw(windows(axis, optional=True))
-    mask, mask_model = data.draw(optional_masks(axis))
-    start, end = resolve(model, *window, mask_model)
-    assume(start < end)
+    ts, model = data.draw(pairs(axis, numbers()))
+    window = data.draw(windows(axis))
     # equal by the clock counts as no time at all
-    assume(window[0] is None or window[0] != window[1])
-    start = first_time(ts, window[0], None if window[1] else mask)
+    assume(window[0] != window[1])
+    start, end = window
     units = [
         (small, large)
         for small, large in NESTED
@@ -811,26 +983,29 @@ def test_bin_from_smaller_bins(data):
     ]
     small, large = data.draw(st.sampled_from(units))
     n_units = data.draw(st.integers(1, 8))
-    smaller = ts.bin(small, 1, *window, mask=mask, transform=transform)
+    smaller = ts.bin(small, 1, *window, transform=transform)
     before = [(t, v) for t, v in smaller.items()]  # noqa: C416
-    result = ts.bin(large, n_units, smaller=smaller, transform=transform)
     check_bins(
-        axis, result, model, start, end, mask_model, large, n_units, transform
+        axis,
+        lambda: ts.bin(large, n_units, smaller=smaller, transform=transform),
+        model,
+        window,
+        None,
+        (large, n_units),
+        transform,
+        "raise",
     )
     assert smaller.items() == before
 
 
 def test_bin_mean_from_smaller_bins():
-    """Means can't be added up, so this has to be refused or be right."""
+    """Means can't be added up."""
     hour = timedelta(hours=1)
     start = datetime.datetime(2020, 1, 1)
     ts = TimeSeries({start: 1, start + 12 * hour: 3, start + 24 * hour: 0})
-    smaller = ts.bin("hours", transform="mean")
-    try:
-        result = ts.bin("days", smaller=smaller, transform="mean")
-    except ValueError:
-        return
-    assert result.items() == [(start, 2)]
+    smaller = ts.bin("hours", transform="mean", **ts.measured_span())
+    with pytest.raises(ValueError):
+        ts.bin("days", smaller=smaller, transform="mean")
 
 
 @given(
@@ -850,51 +1025,53 @@ def test_rebin(binned, size):
 # -- hour of the day and day of the week ------------------------------------
 
 
-@given(st.data())
-def test_distribution_by_hour_of_day(data):
-    """For each hour of the day, the distribution of the time when the
-    clock shows that hour.
+@pytest.mark.parametrize("by", ["hour_of_day", "day_of_week"])
+@given(data=st.data())
+def test_distribution_by_hour_of_day_and_day_of_week(by, data):
+    """For each hour of the day or day of the week, the distribution of
+    the time when the clock shows that hour, or on that day.
     """
-    axis = data.draw(axes(DAY_AXES))
+    is_hour = by == "hour_of_day"
+    axis = data.draw(axes(DAY_AXES if is_hour else [*DAY_AXES, "date"]))
     ts, model = data.draw(pairs(axis, any_values()))
-    window = data.draw(windows(axis, optional=True))
-    start, end = resolve(model, *window)
-    assume(start < end)
-    first_start = first_time(ts, window[0])
+    window = data.draw(windows(axis))
+    unknown = data.draw(st.sampled_from(UNKNOWN_OPTIONS))
+    start, end = resolve(*window)
     assume(exact(end - start) < 20 * 86400)
-    first = data.draw(st.integers(0, 23))
-    last = data.draw(st.integers(first, 23))
-    result = ts.distribution_by_hour_of_day(first, last, *window)
+    last_one = 23 if is_hour else 6
+    first = data.draw(st.integers(0, last_one))
+    last = data.draw(st.integers(first, last_one))
 
-    rows = {hour: [] for hour in range(24)}
-    for t0, t1 in bins_of(axis, first_start, end, "hours"):
-        hour = show_clock(axis, first_start, t0).hour
-        rows[hour] += model.weights(max(t0, start), min(t1, end))
-    assert [hour for hour, _ in result] == list(range(first, last + 1))
-    for hour, histogram in result:
-        assert same_histogram(histogram, rows[hour], normalized=True)
+    def calculate():
+        method = getattr(ts, f"distribution_by_{by}")
+        return method(first, last, *window, unknown=unknown)
 
+    def expected():
+        rows = {key: [] for key in range(last_one + 1)}
+        unit = "hours" if is_hour else "days"
+        for t0, t1 in bins_of(axis, window[0], end, unit):
+            clock = show_clock(axis, window[0], t0)
+            key = clock.hour if is_hour else clock.weekday()
+            rows[key] += model.weights(
+                max(t0, start), min(t1, end), unknown="propagate"
+            )
+        for key in range(first, last + 1):
+            if any(v is UNKNOWN for v, n in rows[key] if n):
+                if unknown == "raise":
+                    raise model_of.Unknown
+                if unknown == "exclude":
+                    rows[key] = [
+                        (v, n) for v, n in rows[key] if v is not UNKNOWN
+                    ]
+        return rows
 
-@given(st.data())
-def test_distribution_by_day_of_week(data):
-    """For each day of the week, the distribution of the time on it."""
-    axis = data.draw(axes([*DAY_AXES, "date"]))
-    ts, model = data.draw(pairs(axis, any_values()))
-    window = data.draw(windows(axis, optional=True))
-    start, end = resolve(model, *window)
-    assume(start < end)
-    first_start = first_time(ts, window[0])
-    first = data.draw(st.integers(0, 6))
-    last = data.draw(st.integers(first, 6))
-    result = ts.distribution_by_day_of_week(first, last, *window)
-
-    rows = {day: [] for day in range(7)}
-    for t0, t1 in bins_of(axis, first_start, end, "days"):
-        day = show_clock(axis, first_start, t0).weekday()
-        rows[day] += model.weights(max(t0, start), min(t1, end))
-    assert [day for day, _ in result] == list(range(first, last + 1))
-    for day, histogram in result:
-        assert same_histogram(histogram, rows[day], normalized=True)
+    rows = expected_or_refused(expected)
+    if is_refused(rows, calculate):
+        return
+    result = calculate()
+    assert [key for key, _ in result] == list(range(first, last + 1))
+    for key, histogram in result:
+        assert same_histogram(histogram, rows[key], normalized=True)
 
 
 def test_pytz_hour_that_is_skipped():
@@ -903,7 +1080,9 @@ def test_pytz_hour_that_is_skipped():
     zone = pytz.timezone("America/New_York")
     start = zone.localize(datetime.datetime(2020, 3, 8))
     ts = TimeSeries({start: 1, start + timedelta(hours=4): 0})
-    hours = [h for h, x in ts.distribution_by_hour_of_day() if x]
+    hours = [
+        h for h, x in ts.distribution_by_hour_of_day(**ts.measured_span()) if x
+    ]
     assert hours == [0, 1, 3, 4]
 
 
@@ -930,7 +1109,7 @@ def test_bin_days_when_the_first_midnight_is_skipped():
     """The next day starts at midnight again."""
     noon = pd.Timestamp("2018-11-04 12:00", tz="America/Sao_Paulo")
     ts = TimeSeries({noon: 1, noon + timedelta(days=1): 0})
-    assert [str(t) for t in ts.bin("days")] == [
+    assert [str(t) for t in ts.bin("days", **ts.measured_span())] == [
         "2018-11-04 01:00:00-02:00",
         "2018-11-05 00:00:00-02:00",
     ]

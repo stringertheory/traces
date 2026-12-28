@@ -28,7 +28,7 @@ import pandas as pd
 from hypothesis import HealthCheck, settings
 from hypothesis import strategies as st
 
-from traces import TimeSeries
+from traces import UNKNOWN, TimeSeries
 
 from .reference_model import Model, add_up, is_nan, number, plain
 
@@ -49,6 +49,7 @@ settings.register_profile(
 settings.load_profile("traces")
 
 UTC = datetime.timezone.utc
+UNKNOWN_OPTIONS = ["raise", "exclude", "propagate"]
 NAN = float("nan")
 RELATIVE = 1e-9
 
@@ -288,8 +289,8 @@ def times(axis, low=0, high=12):
 # -- values -----------------------------------------------------------------
 
 
-def numbers(none=False, nan=False):
-    """Numbers up to a million, with many ties."""
+def numbers(unknown=False, nan=False):
+    """Numbers up to a million, with many ties, and UNKNOWN if `unknown`."""
     options = [
         st.integers(-2, 3),
         st.integers(-(10**6), 10**6),
@@ -297,8 +298,8 @@ def numbers(none=False, nan=False):
         st.floats(-1e6, 1e6, allow_subnormal=False),
         st.fractions(-100, 100, max_denominator=12),
     ]
-    if none:
-        options.insert(0, st.none())
+    if unknown:
+        options.insert(0, st.just(UNKNOWN))
     if nan:
         options.append(st.just(NAN))
     return st.one_of(options)
@@ -316,7 +317,9 @@ def numpy_numbers():
 
 
 def other_values():
-    """Values you can't calculate with, or not even put in order."""
+    """Values you can't calculate with, or not even put in order. `None`
+    is an ordinary value like these.
+    """
     return st.one_of(
         st.none(),
         st.sampled_from(["", "a", "b", "on"]),
@@ -327,7 +330,7 @@ def other_values():
 
 
 def any_values():
-    return st.one_of(numbers(none=True, nan=True), other_values())
+    return st.one_of(numbers(unknown=True, nan=True), other_values())
 
 
 # -- a TimeSeries and its model ---------------------------------------------
@@ -342,7 +345,7 @@ def points(axis, values, min_size=0, max_size=8, low=0, high=12):
     )
 
 
-def make_pair(some_points, default=None):
+def make_pair(some_points, default=UNKNOWN):
     """The TimeSeries and the Model of the same measurements."""
     ts = TimeSeries(default=default)
     for time, value in some_points:
@@ -360,11 +363,11 @@ def pairs(draw, axis, values, defaults=None, **kwargs):
 
 
 def masks(axis, **kwargs):
-    """A (TimeSeries, Model) to use as mask. Values repeat, can be `None`
-    or another number than 0 and 1, and the default can be truthy.
+    """A (TimeSeries, Model) to use as mask. Values repeat, can be `None`,
+    UNKNOWN or another number than 0 and 1, and the default can be truthy.
     """
     kwargs = {"min_size": 1, "low": -3, "high": 15, **kwargs}
-    values = st.sampled_from([True, False, True, None, 0, 2, 1])
+    values = st.sampled_from([True, False, True, None, 0, 2, 1, UNKNOWN])
     return pairs(axis, values, **kwargs)
 
 
@@ -390,8 +393,10 @@ def windows(draw, axis, optional=False, low=-3, high=15):
 
 
 def same(a, b):
-    """Equal, or both NaN. `None` only equals `None`."""
-    if a is None or b is None:
+    """Equal, or both NaN. `None` only equals `None`, and UNKNOWN only
+    UNKNOWN.
+    """
+    if a is None or b is None or a is UNKNOWN or b is UNKNOWN:
         return a is b
     return bool(a == b) or (is_nan(a) and is_nan(b))
 
@@ -409,7 +414,7 @@ def close(got, expected, scale=0):
     """Equal apart from rounding errors relative to the largest of
     `expected` and `scale`, which is the size of what went into it.
     """
-    if got is None or expected is None:
+    if UNKNOWN in (got, expected) or got is None or expected is None:
         return got is expected
     if is_nan(got) or is_nan(expected):
         return is_nan(got) and is_nan(expected)
@@ -421,7 +426,11 @@ def close(got, expected, scale=0):
 
 def largest(values):
     """The scale of a list of numbers, to use in `close`."""
-    known = [abs(plain(v)) for v in values if v is not None and not is_nan(v)]
+    known = [
+        abs(plain(v))
+        for v in values
+        if v is not None and v is not UNKNOWN and not is_nan(v)
+    ]
     return max(known, default=0)
 
 
@@ -449,8 +458,10 @@ def same_histogram(histogram, rows, normalized=False, scale=None):
     if scale is None:
         errors = [n for _, n in difference]
     else:
-        errors = [n for v, n in difference if is_nan(v)]
-        known = sorted((v, n) for v, n in difference if not is_nan(v))
+        errors = [n for v, n in difference if is_nan(v) or v is UNKNOWN]
+        known = sorted(
+            (v, n) for v, n in difference if not is_nan(v) and v is not UNKNOWN
+        )
         previous = None
         for value, n in known:
             if previous is not None and close(value, previous, scale):

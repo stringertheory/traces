@@ -13,7 +13,7 @@ import pytest
 from hypothesis import given
 from hypothesis import strategies as st
 
-from traces import TimeSeries
+from traces import UNKNOWN, TimeSeries
 
 from .reference_model import Model
 from .strategies_external import (
@@ -279,7 +279,7 @@ def test_csv(file):
     rows, some_points, options = file
     result = read_csv(rows, options)
     assert result.items() == Model(some_points).points
-    assert result.default is None
+    assert result.default is UNKNOWN
 
 
 @given(csv_files(st.fractions(-5, 5, max_denominator=6)), st.none() | TEXT)

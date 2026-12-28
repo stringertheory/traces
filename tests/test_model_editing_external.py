@@ -25,10 +25,10 @@ from hypothesis.stateful import (
     rule,
 )
 
-from traces import TimeSeries
+from traces import UNKNOWN, TimeSeries
 from traces.sorted_dict import SortedDict
 
-from .reference_model import Model, equals, is_nan
+from .reference_model import Model, equals
 from .strategies_external import (
     ALL_AXES,
     NAN,
@@ -66,16 +66,12 @@ def assert_same(ts, model, axis):
 
 def without_repeats(before, after, ts):
     """`after`, minus the measurements that weren't there `before` and
-    only repeat the value just before them.
-
-    The rule doesn't say if NaN repeats NaN, so those can be in `ts` or not.
+    only repeat the value just before them. NaN repeats NaN.
     """
     kept = Model(default=after.default)
     value = after.default
     for time, new_value in after.points:
-        repeats = new_value == value
-        if is_nan(new_value) and is_nan(value):
-            repeats = time not in ts._d
+        repeats = same(new_value, value)
         if not repeats or time in before.times():
             kept.set(time, new_value)
         value = new_value
@@ -107,10 +103,6 @@ class Edits(RuleBasedStateMachine):
         edit_ts()
         edit_model()
         expected = without_repeats(before, self.model, self.ts)
-        first = self.model.points[0]
-        if self.ts.first_key() == first[0] and first[1] == self.model.default:
-            # if the series is empty the measurement is kept in any case
-            expected.set(*first)
         assert same_items(self.ts.items(), expected.points)
         for tick in EVERYWHERE:
             time = self.axis.time(tick)
@@ -173,9 +165,11 @@ class Edits(RuleBasedStateMachine):
     def compact(self):
         self.ts.compact()
         kept = Model(default=self.model.default)
-        for index, (time, value) in enumerate(self.model.points):
-            if index == 0 or value != self.model.points[index - 1][1]:
+        previous = self.model.default
+        for time, value in self.model.points:
+            if not same(value, previous):
                 kept.set(time, value)
+            previous = value
         self.model = kept
 
     @rule(tick=ticks(), syntax=st.booleans())
@@ -226,8 +220,15 @@ class Edits(RuleBasedStateMachine):
         assert_same(self.ts, self.model, self.axis)
         n = len(self.model.points)
         assert len(self.ts) == self.ts.n_measurements() == n
-        assert bool(self.ts) is (n > 0 or self.model.default is not None)
         assert self.ts.is_empty() is (n == 0)
+        # `in` is whether there's a measurement at that time
+        for tick in EVERYWHERE:
+            time = self.axis.time(tick)
+            assert (time in self.ts) is (time in self.model.times())
+        # and a series has no single truth value or number
+        for convert in (bool, int, float):
+            with pytest.raises(TypeError):
+                convert(self.ts)
         assert same_items(iter(self.ts), self.model.points)
 
 
@@ -441,20 +442,30 @@ def test_iterintervals(data, n):
 
 @given(st.data())
 def test_is_not_none(data):
-    """`is_not_none` (and its old name `exists`) is whether the value is
-    known, also before the first measurement.
+    """`is_not_none` (and its old name `exists`) is whether the value isn't
+    None, also before the first measurement, and `is_known` whether it
+    isn't UNKNOWN. Neither is ever UNKNOWN itself.
     """
     axis = data.draw(ANY_AXIS)
     ts, model = data.draw(pairs(axis, ANY_VALUE))
-    expected = Model(
-        [(t, v is not None) for t, v in model.points],
-        model.default is not None,
-    )
+
+    def is_not_none(v):
+        return UNKNOWN if v is UNKNOWN else v is not None
+
+    def is_known(v):
+        return v is not UNKNOWN
+
     with pytest.warns(DeprecationWarning):
         old = ts.exists()
-    for result in (ts.is_not_none(), old):
+    for result, test in (
+        (ts.is_not_none(), is_not_none),
+        (old, is_not_none),
+        (ts.is_known(), is_known),
+    ):
+        expected = Model(
+            [(t, test(v)) for t, v in model.points], test(model.default)
+        )
         assert_same(result, expected, axis)
-        assert all(type(v) is bool for _, v in result)  # noqa: E721
     assert_same(ts, model, axis)
 
 
@@ -615,24 +626,26 @@ NAMES = {
     "frozenset": frozenset,
     "nan": math.nan,
     "np": np,
+    "UNKNOWN": UNKNOWN,
 }
 
 
 @given(st.data())
 def test_repr(data):
-    """Reading back the `repr` gives the same measurements and default."""
+    """Reading back the `repr` gives the same measurements and default,
+    which is only shown if it isn't UNKNOWN.
+    """
     axis = data.draw(ANY_AXIS)
     ts, model = data.draw(pairs(axis, ANY_VALUE))
-    # it isn't Python because the default is first, so read it in parts
-    start = f"TimeSeries(default={model.default!r}, "
     text = repr(ts)
-    assert text.startswith(start) and text.endswith(")")
-    items = eval(text[len(start) : -1], NAMES)  # noqa: PGH001, S307
+    end = "" if model.default is UNKNOWN else f", default={model.default!r}"
+    assert text.startswith("TimeSeries(") and text.endswith(end + ")")
+    items = eval(text[len("TimeSeries(") : -len(end) - 1], NAMES)  # noqa: PGH001, S307
     assert same_items(items.items(), model.points)
     assert same(eval(repr(ts.default), NAMES), model.default)  # noqa: PGH001, S307
 
 
-@given(st.integers(0, 45), OTHER_VALUE)
+@given(st.integers(0, 45), st.one_of(OTHER_VALUE, st.just(UNKNOWN)))
 def test_str(n, default):
     """`str` shows everything up to 20 measurements. Of a longer series
     it shows the first and last 10 and how many there are in between.
@@ -643,7 +656,8 @@ def test_str(n, default):
         middle = ", ".join(texts[10:-10])
         count = f"<...{n - 20} items...>"
         texts[10:-10] = [min(count, middle, key=len)]
-    expected = f"TimeSeries(default={default!r}, {{{', '.join(texts)}}})"
+    shown = "" if default is UNKNOWN else f", default={default!r}"
+    expected = f"TimeSeries({{{', '.join(texts)}}}{shown})"
     assert str(ts) == expected
 
 

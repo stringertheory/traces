@@ -1,6 +1,8 @@
 """Check plots, and the small functions that nothing else covers."""
 
+import copy
 import datetime
+import pickle
 from zoneinfo import ZoneInfo
 
 import matplotlib as mpl
@@ -16,7 +18,7 @@ from hypothesis import given  # noqa: E402
 from hypothesis import strategies as st  # noqa: E402
 from matplotlib.cbook import STEP_LOOKUP_MAP  # noqa: E402
 
-from traces import TimeSeries  # noqa: E402
+from traces import UNKNOWN, TimeSeries  # noqa: E402
 from traces.plot import plot  # noqa: E402
 from traces.utils import (  # noqa: E402
     check_ordered,
@@ -129,6 +131,26 @@ def test_check_ordered(times, data):
     index = data.draw(st.integers(0, len(times)))
     with pytest.raises(ValueError):
         check_ordered(*times[:index], bad, *times[index:])
+
+
+@given(
+    st.integers(0, pickle.HIGHEST_PROTOCOL),
+    st.sampled_from([copy.copy, copy.deepcopy]),
+    any_values(),
+)
+def test_unknown(protocol, function, other):
+    """There is only one UNKNOWN: copies and pickles are the same object.
+    It has no truth value, and is only equal to itself.
+    """
+    assert type(UNKNOWN)() is UNKNOWN
+    assert pickle.loads(pickle.dumps(UNKNOWN, protocol)) is UNKNOWN  # noqa: S301
+    assert function(UNKNOWN) is UNKNOWN
+    assert function([UNKNOWN])[0] is UNKNOWN
+    assert repr(UNKNOWN) == "UNKNOWN"
+    with pytest.raises(TypeError, match="UNKNOWN"):
+        bool(UNKNOWN)
+    assert (other == UNKNOWN) is (other is UNKNOWN)
+    assert hash(UNKNOWN) == hash(UNKNOWN)
 
 
 @given(any_values(), any_values())
@@ -249,7 +271,7 @@ def as_floats(values):
     """What a line should have as coordinates."""
     if any(isinstance(v, datetime.datetime) for v in values):
         return matplotlib.dates.date2num(values)
-    return [np.nan if v is None else float(v) for v in values]
+    return [np.nan if v is UNKNOWN else float(v) for v in values]
 
 
 def check_plot(some_points, default, interpolate):
@@ -303,10 +325,10 @@ def test_plot_shows_the_data(data, interpolate):
     has the value of the series, and all of it is in view.
     """
     axis = data.draw(axes(ALL_AXES))
-    some_points = data.draw(points(axis, numbers(none=True)))
+    some_points = data.draw(points(axis, numbers(unknown=True)))
     if len({time for time, _ in some_points}) == 1:
         some_points.append((axis.time(20), 1))
-    default = data.draw(st.none() | st.integers(0, 3))
+    default = data.draw(st.just(UNKNOWN) | st.integers(0, 3))
     check_plot(some_points, default, interpolate)
 
 
@@ -315,7 +337,7 @@ def test_plot_of_one_measurement(data, interpolate):
     """A series with one measurement is one point."""
     axis = data.draw(axes(["int", "naive datetime"]))
     point = data.draw(points(axis, numbers(), min_size=1, max_size=1))
-    check_plot(point, None, interpolate)
+    check_plot(point, UNKNOWN, interpolate)
 
 
 @given(st.integers(1, 100), st.sampled_from(["minutes", "hours"]))

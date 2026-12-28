@@ -5,13 +5,13 @@ from datetime import datetime
 
 import pytest
 
-from traces import TimeSeries
+from traces import UNKNOWN, TimeSeries
 
 
 def test_init_data():
     ts = TimeSeries([(1, 2), (2, 3), (6, 1), (8, 4)])
 
-    assert ts[0] is None
+    assert ts[0] is UNKNOWN
     assert ts[1] == 2
     assert ts[1.5] == 2
     assert ts[6] == 1
@@ -21,7 +21,7 @@ def test_init_data():
 
     ts = TimeSeries([[1, 2], [2, 3], [6, 1], [8, 4]])
 
-    assert ts[0] is None
+    assert ts[0] is UNKNOWN
     assert ts[1] == 2
     assert ts[1.5] == 2
     assert ts[6] == 1
@@ -31,7 +31,7 @@ def test_init_data():
 
     ts = TimeSeries({1: 2, 2: 3, 6: 1, 8: 4})
 
-    assert ts[0] is None
+    assert ts[0] is UNKNOWN
     assert ts[1] == 2
     assert ts[1.5] == 2
     assert ts[6] == 1
@@ -42,13 +42,13 @@ def test_init_data():
 
 def test_get():
     ts = TimeSeries()
-    assert ts[0] is None
+    assert ts[0] is UNKNOWN
 
     ts[1.2] = 1
     ts[3] = 0
     ts[6] = 2
 
-    assert ts[0] is None
+    assert ts[0] is UNKNOWN
     assert ts[5.5] == 0
     assert ts[7] == 2
 
@@ -57,7 +57,7 @@ def test_exists():
     ts = TimeSeries([(-5, 0), (0, 23), (5, None)])
 
     ts_exists = ts.is_not_none()
-    assert ts_exists[-10] is False
+    assert ts_exists[-10] is UNKNOWN
     assert ts_exists[-2] is True
     assert ts_exists[3] is True
     assert ts_exists[10] is False
@@ -70,8 +70,7 @@ def test_merge():
     ts_b[0] = True
     ts_merge = TimeSeries.merge([ts_a, ts_b])
 
-    assert True in ts_merge[0]
-    assert None in ts_merge[0]
+    assert ts_merge[0] == [UNKNOWN, True]
 
     ts_c = TimeSeries.merge([])
     assert list(ts_c.items()) == []
@@ -80,22 +79,22 @@ def test_merge():
 def test_set_interval():
     ts = TimeSeries()
 
-    assert ts[0] is None
+    assert ts[0] is UNKNOWN
 
     ts.set_interval(2, 4, 5)
 
-    assert ts[0] is None
+    assert ts[0] is UNKNOWN
     assert ts[2] == 5
     assert ts[3] == 5
-    assert ts[4] is None
-    assert ts[5] is None
+    assert ts[4] is UNKNOWN
+    assert ts[5] is UNKNOWN
 
     ts = TimeSeries()
     ts[1.2] = 1
     ts[3] = 0
     ts[6] = 2
 
-    assert ts[0] is None
+    assert ts[0] is UNKNOWN
     assert ts[5.5] == 0
     assert ts[7] == 2
 
@@ -187,7 +186,7 @@ def test_csv():
         try:
             return int(value)
         except ValueError:
-            return None
+            return UNKNOWN
 
     filename = "sample.csv"
     with open(filename, "w") as csvfile:
@@ -206,15 +205,14 @@ def test_csv():
         time_transform=time_parse,
         value_column=1,
         value_transform=value_parse,
-        default=None,
     )
     os.remove(filename)
 
-    assert ts[9] is None
-    assert ts[20] is None
-    assert ts[13.5] is None
+    assert ts[9] is UNKNOWN
+    assert ts[20] is UNKNOWN
+    assert ts[13.5] is UNKNOWN
 
-    histogram = ts.distribution()
+    histogram = ts.distribution(**ts.measured_span(), unknown="exclude")
     assert histogram.mean() == pytest.approx((15 + 34 + 19 + 18) / 4.0)
 
     filename = "sample.csv"
@@ -231,7 +229,7 @@ def test_csv():
     ts = TimeSeries.from_csv(filename)
     os.remove(filename)
 
-    assert ts[datetime(2000, 1, 1, 9)] is None
+    assert ts[datetime(2000, 1, 1, 9)] is UNKNOWN
     assert ts[datetime(2000, 1, 1, 10, 30)] == "15"
     assert ts[datetime(2000, 1, 1, 20)] == "nan"
 

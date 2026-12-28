@@ -6,7 +6,7 @@ import pandas as pd
 from dateutil.parser import parse as date_parse
 from pandas.testing import assert_series_equal
 
-from traces import TimeSeries
+from traces import UNKNOWN, TimeSeries
 
 
 def test_csv():
@@ -24,7 +24,7 @@ def test_csv():
     ts = TimeSeries.from_csv(filename, time_transform=date_parse)
     os.remove(filename)
 
-    assert ts[datetime(2000, 1, 1, 9)] is None
+    assert ts[datetime(2000, 1, 1, 9)] is UNKNOWN
     assert ts[datetime(2000, 1, 1, 10, 30)] == "15"
     assert ts[datetime(2000, 1, 1, 20)] == "nan"
 
@@ -36,7 +36,9 @@ def test_sample_interval_days():
     ts[datetime(2012, 1, 19) : datetime(2012, 1, 27)] = 0
 
     sr = ts.sample_interval(
-        sampling_period=timedelta(days=1), end=datetime(2012, 2, 1)
+        sampling_period=timedelta(days=1),
+        start=datetime(2012, 1, 1),
+        end=datetime(2012, 2, 1),
     )
     assert list(sr.items()) == [
         (pd.Timestamp("2012-01-01 00:00:00"), 400.0),
@@ -79,7 +81,7 @@ def test_sample_interval_hours():
     ts[datetime(2012, 1, 4, 12) : datetime(2012, 1, 6, 20)] = 10
     ts[datetime(2012, 1, 7, 9) : datetime(2012, 1, 10)] = 50
 
-    sr = ts.sample_interval(sampling_period=timedelta(days=1))
+    sr = ts.sample_interval(timedelta(days=1), **ts.measured_span())
     assert list(sr.items()) == [
         (pd.Timestamp("2012-01-01 00:00:00"), 400.0),
         (pd.Timestamp("2012-01-02 00:00:00"), 400.0),
@@ -92,7 +94,9 @@ def test_sample_interval_hours():
         (pd.Timestamp("2012-01-09 00:00:00"), 50.0),
     ]
 
-    sr = ts.sample_interval(sampling_period=timedelta(days=1), operation="max")
+    sr = ts.sample_interval(
+        timedelta(days=1), **ts.measured_span(), operation="max"
+    )
     assert list(sr.items()) == [
         (pd.Timestamp("2012-01-01 00:00:00"), 400.0),
         (pd.Timestamp("2012-01-02 00:00:00"), 400.0),
@@ -105,7 +109,9 @@ def test_sample_interval_hours():
         (pd.Timestamp("2012-01-09 00:00:00"), 50.0),
     ]
 
-    sr = ts.sample_interval(sampling_period=timedelta(days=1), operation="min")
+    sr = ts.sample_interval(
+        timedelta(days=1), **ts.measured_span(), operation="min"
+    )
     assert list(sr.items()) == [
         (pd.Timestamp("2012-01-01 00:00:00"), 400.0),
         (pd.Timestamp("2012-01-02 00:00:00"), 400.0),
@@ -129,7 +135,7 @@ def test_sample_interval_index():
     ts[datetime(2012, 1, 7, 9) : datetime(2012, 1, 10)] = 50
 
     idx = pd.date_range(start, end, freq="D")
-    sr = ts.sample_interval(sampling_period=timedelta(days=1))
+    sr = ts.sample_interval(timedelta(days=1), **ts.measured_span())
     sr2 = ts.sample_interval(idx=idx)
 
     # pandas 3 writes the frequency of these two in a different way

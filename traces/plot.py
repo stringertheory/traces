@@ -1,5 +1,7 @@
 """For making quick plots for exploratory analysis."""
 
+from .unknown import UNKNOWN
+
 MIN_ASPECT_RATIO = 1 / 15
 MAX_ASPECT_RATIO = 1 / 3
 MAX_ASPECT_POINTS = 10
@@ -73,9 +75,9 @@ def plot(  # noqa: C901
 
     if aspect_ratio is None:
         try:
-            n_unique_values = len(ts.distribution())
-        except (KeyError, TypeError, ValueError):
-            # less than two points, or values that can't be counted
+            n_unique_values = len({value for _, value in ts.items()})
+        except TypeError:
+            # values that can't be counted
             n_unique_values = 0
         scaled = min(MAX_ASPECT_POINTS, max(2, n_unique_values) - 2)
         aspect_ratio = MIN_ASPECT_RATIO + (
@@ -96,7 +98,11 @@ def plot(  # noqa: C901
             figsize=(figure_width, aspect_ratio * figure_width),
         )
 
-        items = ts.items()
+        # nothing is drawn where the value is UNKNOWN, so it's a gap
+        items = [
+            (time, float("nan") if value is UNKNOWN else value)
+            for time, value in ts.items()
+        ]
         if items:
             x, y = zip(*items, strict=False)
         else:

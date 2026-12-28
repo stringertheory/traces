@@ -215,9 +215,9 @@ class EventSeries(list):
             >>> es = EventSeries(events)
             >>> intervals = list(es.iter_interevent_times())
             >>> intervals[0]  # Time between first and second events
-            timedelta(hours=2, minutes=30)
+            datetime.timedelta(seconds=9000)
             >>> intervals[1]  # Time between second and third events
-            timedelta(minutes=15)
+            datetime.timedelta(seconds=900)
         """
         for t0, t1 in utils.pairwise(self):
             yield utils.real_time(t1) - utils.real_time(t0)

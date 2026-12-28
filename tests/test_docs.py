@@ -29,7 +29,7 @@ def test_reference():
     cart[3.5] = {"apple", "beets"}
 
     assert cart[2] == {"broccoli", "apple"}
-    assert cart[-1] is None
+    assert cart[-1] is traces.UNKNOWN
 
     cart = traces.TimeSeries(default=set())
     assert cart[-1] == set()

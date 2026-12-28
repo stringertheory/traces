@@ -13,12 +13,13 @@ def test_pandas_timestamp_range():
             Timestamp("2022-10-09 10:41:25"): 4.5,
         }
     )
-    assert ts.distribution().max() == 51.4
-    print(ts.distribution())
+    assert ts.distribution(**ts.measured_span()).max() == 51.4
 
+    # before the first measurement the value is UNKNOWN
     with_start_end = ts.distribution(
         start=Timestamp("2022-10-09 07:55:10"),
         end=Timestamp("2022-10-09 10:56:32"),
+        unknown="exclude",
     )
     assert with_start_end.max() == 51.4
     assert with_start_end.min() == 0.1

@@ -2,8 +2,7 @@ import datetime
 
 import pytest
 
-from traces import TimeSeries
-from traces.decorators import ignorant
+from traces import UNKNOWN, TimeSeries
 
 
 def test_scalar_ops():
@@ -18,9 +17,9 @@ def test_scalar_ops():
     ts_threshold = a.threshold(value=1.1)
 
     # test before domain, should give default value
-    assert ts_half[datetime.datetime(2015, 2, 24)] is None
-    assert ts_bool[datetime.datetime(2015, 2, 24)] is None
-    assert ts_threshold[datetime.datetime(2015, 2, 24)] is None
+    assert ts_half[datetime.datetime(2015, 2, 24)] is UNKNOWN
+    assert ts_bool[datetime.datetime(2015, 2, 24)] is UNKNOWN
+    assert ts_threshold[datetime.datetime(2015, 2, 24)] is UNKNOWN
 
     # test values throughout series
     assert ts_half[datetime.datetime(2015, 3, 1, 6)] == 0.5
@@ -60,10 +59,10 @@ def test_sum():
     c.set(datetime.datetime(2015, 3, 1, 18), 1)
     c.set(datetime.datetime(2015, 3, 5), 0)
 
-    ts_sum = TimeSeries.merge([a, b, c], operation=ignorant(sum))
+    ts_sum = TimeSeries.merge([a, b, c], operation=sum, unknown="exclude")
 
-    # test before domain, should give default value
-    assert ts_sum[datetime.datetime(2015, 2, 24)] == 0
+    # before the first measurement no value is known
+    assert ts_sum[datetime.datetime(2015, 2, 24)] is UNKNOWN
 
     # test values throughout sum
     assert ts_sum[datetime.datetime(2015, 3, 1)] == 1
@@ -93,7 +92,7 @@ def test_interpolation():
     assert ts.get(0.75, interpolate="linear") == 1.5
     assert ts.get(1, interpolate="linear") == 2
 
-    assert ts.get(-1, interpolate="linear") is None
+    assert ts.get(-1, interpolate="linear") is UNKNOWN
     assert ts.get(2, interpolate="linear") == 2
 
     pytest.raises(ValueError, ts.get, 0.5, "spline")
@@ -102,7 +101,7 @@ def test_interpolation():
 def test_default():
     ts = TimeSeries(data=[(0, 0), (1, 2)])
     ts_no_default = ts.operation(ts, lambda a, b: a + b)
-    assert ts_no_default.default is None
+    assert ts_no_default.default is UNKNOWN
 
     ts_default = ts.operation(ts, lambda a, b: a + b, default=1)
     assert ts_default.default == 1
@@ -122,58 +121,26 @@ def test_difference():
 def test_to_bool_default():
     data = [(0, 0), (2, 5), (3, 0), (4, 7), (10, 3)]
 
-    assert TimeSeries(data=data, default=None).to_bool().default is None
-    assert TimeSeries(data=data, default=None).to_bool()[-1] is None
-    assert TimeSeries(data=data, default=0).to_bool().default == 0
-    assert TimeSeries(data=data, default=0).to_bool()[-1] == 0
-    assert TimeSeries(data=data, default=5).to_bool().default == 1
-    assert TimeSeries(data=data, default=5).to_bool()[-1] == 1
-
-    assert (
-        TimeSeries(data=data, default=None).to_bool(default=None).default
-        is None
-    )
-    assert (
-        TimeSeries(data=data, default=0).to_bool(default=None).default is None
-    )
-    assert (
-        TimeSeries(data=data, default=5).to_bool(default=None).default is None
-    )
-
-    assert (
-        TimeSeries(data=data, default=None).to_bool(default=False).default
-        is False
-    )
-    assert (
-        TimeSeries(data=data, default=0).to_bool(default=False).default is False
-    )
-    assert (
-        TimeSeries(data=data, default=5).to_bool(default=False).default is False
-    )
-
-    assert (
-        TimeSeries(data=data, default=None).to_bool(default=True).default
-        is True
-    )
-    assert (
-        TimeSeries(data=data, default=0).to_bool(default=True).default is True
-    )
-    assert (
-        TimeSeries(data=data, default=5).to_bool(default=True).default is True
-    )
-
-    assert TimeSeries(data=data, default=None).to_bool(default=10).default == 10
-    assert TimeSeries(data=data, default=0).to_bool(default=10).default == 10
-    assert TimeSeries(data=data, default=5).to_bool(default=10).default == 10
+    for default, expected in (
+        (UNKNOWN, UNKNOWN),
+        (None, False),
+        (0, False),
+        (5, True),
+    ):
+        ts = TimeSeries(data=data, default=default)
+        assert ts.to_bool().default is expected
+        assert ts.to_bool()[-1] is expected
+        for given in (None, False, True, 10):
+            assert ts.to_bool(default=given).default is given
 
 
 def test_truthiness():
     data = [(0, 0), (2, 5), (3, 0), (4, 7), (10, 3)]
-    assert bool(TimeSeries()) is False
-    assert bool(TimeSeries(data=data)) is True
-
-    if TimeSeries():
-        assert "should not be here"
+    for ts in (TimeSeries(), TimeSeries(data=data)):
+        with pytest.raises(TypeError, match="is_empty"):
+            bool(ts)
+    assert TimeSeries().is_empty()
+    assert not TimeSeries(data=data).is_empty()
 
 
 def test_logical_operations():

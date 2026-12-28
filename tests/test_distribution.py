@@ -2,7 +2,7 @@ import datetime
 
 import pytest
 
-from traces import Histogram, TimeSeries
+from traces import UNKNOWN, Histogram, TimeSeries
 
 
 def test_distribution():
@@ -41,9 +41,9 @@ def test_default_values():
 
     start = datetime.datetime(2015, 3, 1)
     end = datetime.datetime(2015, 3, 4)
-    default = a.distribution()
+    measured = a.distribution(**a.measured_span())
     distribution = a.distribution(start=start, end=end)
-    assert default == distribution
+    assert measured == distribution
     assert distribution[0] == 1.0 / 3
     assert distribution[1] == 2.0 / 3
 
@@ -115,22 +115,21 @@ def test_distribution_empty():
     mask[0] = 1
     mask[2] = 0
 
-    # distribution with default args and no default value on empty
-    # TimeSeries doesn't know what to do
-    pytest.raises(KeyError, ts.distribution)
+    # without start and end or a mask, there's no answer for all time
+    with pytest.raises(ValueError, match="infinite"):
+        ts.distribution()
 
-    # distribution with start and end, but no default value on empty
-    # TimeSeries doesn't know what to do
-    assert ts.distribution(0, 10) == Histogram.from_dict({None: 1.0})
-
-    # no matter what is passed in to distribution, if the default
-    # value is not set on an empty TimeSeries this should be an error
-    assert ts.distribution(mask=mask) == Histogram.from_dict({None: 1.0})
+    # with them, the value is UNKNOWN all of the time
+    for arguments in ({"start": 0, "end": 10}, {"mask": mask}):
+        with pytest.raises(ValueError, match="UNKNOWN"):
+            ts.distribution(**arguments)
+        histogram = ts.distribution(**arguments, unknown="propagate")
+        assert histogram == Histogram.from_dict({UNKNOWN: 1.0})
+        assert histogram.mean() is UNKNOWN
 
     ts = TimeSeries(default=0)
-
-    # no mask or start/end on empty TimeSeries, don't know what to do
-    pytest.raises(KeyError, ts.distribution)
+    with pytest.raises(ValueError, match="infinite"):
+        ts.distribution()
 
     # start and end or mask given, is fine
     distribution = ts.distribution(0, 10)
@@ -139,14 +138,15 @@ def test_distribution_empty():
     distribution = ts.distribution(mask=mask)
     assert distribution[0] == 1.0
 
-    # empty mask
+    # a mask that is never truthy counts no time, so nothing is known
     mask = TimeSeries(default=0)
+    assert ts.distribution(mask=mask) == Histogram()
+    assert ts.distribution(start=0, end=2, mask=mask) == Histogram()
+    assert ts.mean(mask=mask) is UNKNOWN
 
-    with pytest.raises(ValueError):
-        ts.distribution(mask=mask)
-
-    with pytest.raises(ValueError):
-        ts.distribution(start=0, end=2, mask=mask)
+    # a mask that isn't known is an error
+    with pytest.raises(ValueError, match="mask"):
+        ts.distribution(0, 2, mask=TimeSeries())
 
 
 def test_none_handling():
@@ -155,19 +155,15 @@ def test_none_handling():
     ts[2] = (None, 0)
     ts[3] = (2, 0)
 
-    # print(ts.distribution(normalized=False))
-    assert ts.distribution()[(0, 1)] == 0.5
-    assert ts.distribution()[(None, 0)] == 0.5
+    distribution = ts.distribution(**ts.measured_span())
+    assert distribution[(0, 1)] == 0.5
+    assert distribution[(None, 0)] == 0.5
 
 
 def test_timestamp_range():
     ts = TimeSeries({848: 5.5, 1036: 51.4, 1038: 15.2, 1039: 0.1, 1041: 4.5})
-    assert ts.distribution().max() == 51.4
-    print(ts.distribution())
+    assert ts.distribution(**ts.measured_span()).max() == 51.4
 
-    with_start_end = ts.distribution(
-        start=755,
-        end=1056,
-    )
+    with_start_end = ts.distribution(start=755, end=1056, unknown="exclude")
     assert with_start_end.max() == 51.4
     assert with_start_end.min() == 0.1
