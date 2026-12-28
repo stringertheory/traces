@@ -147,6 +147,9 @@ UNKNOWN
 [(6, 8)]
 ```
 
+`None` and `NaN` are ordinary values, not unknown. If your data uses `None`
+for "not known", say so once: `ts.replace(None, traces.UNKNOWN)`.
+
 The [principles](docs/principles.md) behind the API, and
 [what the numbers mean](https://traces.readthedocs.io/en/master/semantics.html),
 explain the rules.

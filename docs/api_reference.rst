@@ -192,3 +192,13 @@ UNKNOWN
     Operators give UNKNOWN where a value is UNKNOWN, and reductions raise
     over UNKNOWN time unless ``unknown="exclude"`` or
     ``unknown="propagate"``. ``bool(UNKNOWN)`` raises ``TypeError``.
+
+    ``None`` and ``NaN`` are ordinary values, not unknown. If your data
+    uses them (or a number like ``-999``) to mean "not known", say so once
+    with :meth:`traces.TimeSeries.replace`:
+
+    .. code:: python
+
+        >>> ts = traces.TimeSeries({0: 1, 5: None, 8: 2})
+        >>> ts.replace(None, traces.UNKNOWN)
+        TimeSeries({0: 1, 5: UNKNOWN, 8: 2})

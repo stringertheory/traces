@@ -235,86 +235,147 @@ These raise in the same way:
 
 ## 6. `UNKNOWN` is the only special value
 
-`None` used to do three jobs: "no value yet", "not known", and an
-ordinary value like "this person has no office". Those need different
-answers. So:
+**traces doesn't decide what your values mean. The one thing it knows
+for itself is when it has no value, and `traces.UNKNOWN` is how it says
+so.**
 
-- **`traces.UNKNOWN` means "not known".** It's the only value traces
-  treats differently from others.
-- **`None` is an ordinary value**, like any other. `None + 1` raises a
-  `TypeError`, as it does in Python. Turned into `True`/`False`, it's
-  `False`. The same is true of `NaN`: it's an ordinary number.
+Three values are easy to mix up. Each has one meaning:
+
+| Value     | Means                                                       | traces treats it                           |
+| --------- | ----------------------------------------------------------- | ------------------------------------------ |
+| `UNKNOWN` | the value isn't known                                       | specially, by the rules below              |
+| `None`    | whatever your data means by it, often "known to be nothing" | as an ordinary value, the way Python does  |
+| `NaN`     | a float that isn't a number, as from `0 / 0`                | as an ordinary number, the way Python does |
 
 ```python
 office = TimeSeries({2020: "Main St", 2024: None})  # None: known, no office
-office[2018]    # UNKNOWN: before the first measurement
-office[2025]    # None
+office[2018]    # UNKNOWN: before the first measurement, nobody said
+office[2025]    # None: somebody said there's no office
 ```
 
-**`UNKNOWN` is the default for `default`.** The default is the value
-before the first measurement, and that is usually not known. Give a
-default when you do know it: `default=0` for a count, or
-`default="off"` for a switch.
+### Why `None` can't mean unknown
 
-**A measurement can be `UNKNOWN`.** That's how a gap is recorded:
+Either of these would be reason enough:
 
-```python
-sensor = TimeSeries({0: "on", 5: UNKNOWN, 8: "off"})  # offline from 5 to 8
-```
+1. **`None` is already data.** "No office", "nobody logged in" and "no
+   fault" are things you know. If traces read `None` as unknown, there
+   would be no way left to say "known to be nothing".
+2. **Python has already decided what `None` does, and that's wrong for
+   unknown.** `bool(None)` is `False`, so `if door_open:` would treat
+   "not known whether the door is open" as "closed". A value that isn't
+   known is neither true nor false, so `bool(UNKNOWN)` raises.
 
-**Time by time, `UNKNOWN` carries through.** If any input is `UNKNOWN`
-at a time, the result is `UNKNOWN` there, and the function isn't
-called, so the functions you write never see it.
+Neither reason depends on how `default` is spelled: if every series
+had to name its default, `None` would still be data, and still be
+false.
+
+`NaN` is ordinary for the same reasons. Arithmetic makes it (`0 / 0`,
+`inf - inf`), so it's an answer, not a gap. numpy and pandas use it for
+missing data because a float array can't hold anything else, but a
+TimeSeries can hold any value. pandas itself added `pd.NA` for missing
+data, a separate value whose truth value raises: the same answer.
+
+### Where `UNKNOWN` comes from
+
+Only from these, and never from `None` or `NaN` on their own:
+
+1. **The default.** It's the value before the first measurement, and
+   that usually isn't known, so `UNKNOWN` is the default for `default`.
+   Give one when you know it: `default=0` for a count, or
+   `default="off"` for a switch.
+2. **A measurement.** That's how a gap is recorded:
+   `TimeSeries({0: "on", 5: UNKNOWN, 8: "off"})` is offline from 5 to 8.
+3. **An answer that depends on one.** `ts + 1` at a time where `ts` is
+   `UNKNOWN`, a reduction asked to give `UNKNOWN` instead of raising, or
+   a mean of no known time at all.
+
+### What `UNKNOWN` does
+
+| Where                                                  | What happens                                                                                                         |
+| ------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------- |
+| Time by time (`ts + 1`, `a < b`, `operation`, `merge`) | `UNKNOWN` wherever an input is, and your function isn't called                                                       |
+| `&`, `\|`, `all`, `any`                                | `UNKNOWN` only if the answer depends on it: `False & UNKNOWN` is `False`                                             |
+| Reductions (`mean`, `distribution`, ...)               | raise, and name the choices: `unknown="exclude"` or `unknown="propagate"`                                            |
+| Comparing whole series (`==`, `equals`)                | `UNKNOWN` matches `UNKNOWN`: both series say "not known" there                                                       |
+| The object itself                                      | `UNKNOWN == UNKNOWN`, it can be a dict key, and it pickles as itself; anything else, `bool` and `+` included, raises |
+
+Time by time, the result can say where it's unknown, so operators carry
+`UNKNOWN` through:
 
 ```python
 on = TimeSeries({0: True, 5: UNKNOWN, 8: False})
 on.to_bool()    # keeps UNKNOWN from 5 to 8 (and before 0)
 on & True       # True, UNKNOWN, False
 on & False      # False at all times: the answer doesn't depend on the unknown
-on | True       # True at all times
 ```
 
-`&` and `|` are the exceptions, and only when the answer is the same
-whatever the unknown value is.
-
-**A reduction over unknown time raises**, because a single value can't
-say which part of the time was unknown. A TimeSeries can, which is why
-the time-by-time operations carry `UNKNOWN` through instead of raising.
-The option `unknown=` chooses what to do instead:
+A single value can't say which part of the time was unknown, so a
+reduction raises instead, and says how to choose:
 
 ```
-ValueError: mean() from 0 to 20 includes 3 units of time where the
-value is UNKNOWN (the first from 5 to 8).
-  To leave the unknown time out:     ts.mean(0, 20, unknown="exclude")
-  To get UNKNOWN back instead:       ts.mean(0, 20, unknown="propagate")
-  To see where the value is unknown: ts.unknown_intervals(0, 20)
+ValueError: mean() from 0 to 20: the value is UNKNOWN for a total of 3,
+the first time from 5 to 8.
+  To leave the unknown time out:      ts.mean(0, 20, unknown="exclude")
+  To get UNKNOWN back instead:        ts.mean(0, 20, unknown="propagate")
+  To see where the value is unknown:  ts.unknown_intervals(0, 20)
 ```
 
-`merge` takes the same option. Time by time, `"exclude"` drops the
-unknown inputs before calling the function, and gives `UNKNOWN` only
-where all of them are unknown:
+`merge` takes the same option. Its default is `"propagate"`, because
+its result is a series; with `"exclude"`, the function gets only the
+known values:
 
 ```python
 TimeSeries.merge([a, b], operation=sum)                     # UNKNOWN where either is
 TimeSeries.merge([a, b], operation=sum, unknown="exclude")  # the sum of the known ones
 ```
 
-**When comparing series, `UNKNOWN` matches `UNKNOWN`.** `a == b` and
-`a.equals(b)` ask whether two series say the same thing, and two that
-both say "not known" at a time do. `a.eq(b)` works with the values, so
-it's `UNKNOWN` wherever either one is. So `a.equals(b)` isn't always the
-same as `a.eq(b).all()`.
+`a == b` and `a.equals(b)` ask whether two series say the same thing,
+and two that both say "not known" at a time do. `a.eq(b)` compares the
+values at each time, so it's `UNKNOWN` wherever either one is.
 
-**The `UNKNOWN` object itself:** `UNKNOWN == UNKNOWN` is `True`, it can
-be a dict key, and it's still `UNKNOWN` after pickling. Anything else,
-`bool(UNKNOWN)` and `UNKNOWN + 1` included, raises. It's traces'
-operations that carry it through, not the object. That way it can't
-spread through code that doesn't expect it, and lists and dicts that
-hold it still work.
+The object raises for anything but `==` and hashing, so that it can't
+spread through code that doesn't expect it. It's traces' operations that carry it
+through, not the object.
 
-The only operations that look at `UNKNOWN` are the ones that ask about
-it: `ts.is_known()` (a TimeSeries of `True`/`False`) and
-`ts.unknown_intervals(start, end)`.
+### `None` and `NaN`, exactly
+
+They do what Python does with them:
+
+- `None + 1` and `None < 1` raise a `TypeError`. `bool(None)` is
+  `False`, so `to_bool` and `~` give `False` and `True` for it. In a
+  distribution, time at `None` counts under `None`, like time at
+  `"Main St"`.
+- `NaN + 1` is `NaN`, so the mean of a series with `NaN` in it is
+  `NaN`, and `NaN < 1` is `False`.
+- Where traces asks whether two values are the same (`==`, `equals`,
+  `eq`, `compact`, `replace`), `NaN` matches `NaN`. Two measurements of
+  `NaN` say the same thing, even though `nan == nan` is `False`.
+- `NaN` can't be a time, because it's neither before nor after any
+  other time.
+
+### Data that marks unknown values its own way
+
+Data from files, sensors or pandas often uses `None`, `NaN` or a number
+like `-999` for "not known". Say what it means once, where it comes
+in:
+
+```python
+ts = TimeSeries(readings).replace(None, UNKNOWN)
+ts.replace(-999, UNKNOWN)   # or NaN, or any other value
+ts.replace(UNKNOWN, 0)      # the other way: fill unknown time with 0
+```
+
+If you forget, the error says so:
+
+```
+TypeError: unsupported operand type(s) for +: 'NoneType' and 'int'
+  traces treats None as an ordinary value, not as unknown.
+  If None means the value isn't known, replace it first:  ts.replace(None, traces.UNKNOWN)
+```
+
+The only operations that look for `UNKNOWN` are the ones that ask
+about it: `is_known()` (a TimeSeries of `True`/`False`),
+`unknown_intervals(start, end)`, and `replace`.
 
 ## 7. One option, one name, one meaning
 
@@ -403,7 +464,8 @@ Ask in order:
 5. Is there more than one reasonable meaning? Then it raises and the
    message names the choices (principle 5).
 6. What does it do with `UNKNOWN`? Time by time it carries it through,
-   reductions raise, and comparisons of series match it (principle 6).
+   reductions raise, and comparisons of series match it. `None` and
+   `NaN` get no special treatment (principle 6).
 7. Does it need an option? Use the names in principle 7.
 8. Could it be about either the record or the function? Add the option
    and choose the default by principle 8.
@@ -421,7 +483,7 @@ unreleased work in pull request #298:
 - `ts[t]` before the first measurement is `UNKNOWN`, not `None`,
   unless a default is given.
 - `None` is an ordinary value: `None + 1` raises instead of giving
-  `None`.
+  `None`, and the error suggests `ts.replace(None, UNKNOWN)`.
 - `ignorant_sum` and `strict_sum` are replaced by
   `merge(..., operation=sum, unknown="exclude")` and
   `merge(..., operation=sum)`.
@@ -431,5 +493,6 @@ unreleased work in pull request #298:
 - A reduction over time where the value is unknown raises.
 - `t in ts` checks for a measurement at time `t`.
 - `< <= > >=` work time by time, and `eq`, `ne`, `lt`, `le`, `gt`, `ge`,
-  `all`, `any`, `is_known`, `unknown_intervals` and `measured_span` are
-  new.
+  `all`, `any`, `is_known`, `unknown_intervals`, `measured_span`,
+  `shift` and `replace` are new.
+- `a == b` counts `NaN` as the same as `NaN`.

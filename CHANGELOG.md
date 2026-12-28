@@ -13,6 +13,7 @@ reasons are in `docs/principles.md`.
 - `traces.UNKNOWN` is the default default, and the only special value: it means
   the value isn't known. `None` is an ordinary value now, and `TimeSeries()[t]`
   before the first measurement is `UNKNOWN` instead of `None`.
+  - `a == b` counts `NaN` as the same as `NaN`, as `equals` and `compact` do.
   - Operators give `UNKNOWN` where a value is `UNKNOWN`, without calling the
     function. `&` and `|` only give `UNKNOWN` if the answer depends on it:
     `False & UNKNOWN` is `False`.
@@ -79,6 +80,9 @@ reasons are in `docs/principles.md`.
 - `ts.eq`, `ne`, `lt`, `le`, `gt` and `ge`, the time-by-time comparisons, where
   `eq` and `ne` take a `tolerance`. `ts.equals` takes a `tolerance` too.
 - `ts.shift(delta)` moves the measurements; operators never change times.
+- `ts.replace(old, new)`, for example `ts.replace(None, UNKNOWN)` for data that
+  uses `None` for "not known". A `TypeError` caused by `None` in a calculation
+  suggests it.
 - `compact=` on `sum`, `difference`, `multiply`, `logical_*`, `operation`,
   `to_bool`, `threshold`, `is_not_none` and `iterperiods`.
 - `ts.equals(other, start, end)` compares the values of two series, optionally in

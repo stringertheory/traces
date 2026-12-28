@@ -27,7 +27,7 @@ it.
 
 The default default is ``traces.UNKNOWN``, which says that the value isn't
 known. ``UNKNOWN`` is the only special value: ``None``, ``NaN`` and
-everything else are ordinary values.
+everything else are ordinary values (see `UNKNOWN, None and NaN`_).
 
 Two measurements never share a time; the last one written wins.
 
@@ -68,7 +68,8 @@ What Python does on its own describes the record:
   ``(time, value)`` pairs, and ``t in ts`` is whether there is a
   measurement at ``t``, like a ``dict``.
 * ``a == b`` is true if they have the same measurements and the same
-  default. A ``TimeSeries`` can be changed, so it can't be hashed.
+  default, where ``NaN`` is the same as ``NaN`` and ``UNKNOWN`` as
+  ``UNKNOWN``. A ``TimeSeries`` can be changed, so it can't be hashed.
 * ``repr(ts)`` shows the measurements, and the default if it isn't
   ``UNKNOWN``: ``TimeSeries({0: 1, 5: 2}, default=0)``.
 * ``bool(ts)``, ``int(ts)`` and ``float(ts)`` raise ``TypeError``, because
@@ -269,13 +270,35 @@ Histogram
   value and another one it is the infinite value (the lower one if both
   are).
 
-UNKNOWN
--------
+UNKNOWN, None and NaN
+---------------------
 
-``traces.UNKNOWN`` is a single object: copies and pickles of it are the
-same object, and it is only equal to itself. ``bool(UNKNOWN)`` raises
-``TypeError``, so that it can't silently count as false. ``to_json`` raises
-for it unless ``value_transform`` turns it into something JSON can hold.
+traces doesn't decide what values mean. The one thing it knows for itself
+is when it has no value, and ``traces.UNKNOWN`` says so.
+
+* ``UNKNOWN`` means the value isn't known. It comes only from a default
+  (``UNKNOWN`` unless one is given), from a measurement set to
+  ``UNKNOWN``, or from an answer that depends on one. Never from ``None``
+  or ``NaN``.
+* ``None`` is an ordinary value, often "known to be nothing", and does
+  what it does in Python: ``None + 1`` and ``None < 1`` raise ``TypeError``,
+  and ``bool(None)`` is ``False``. When a calculation raises a
+  ``TypeError`` because of ``None``, the message suggests
+  ``ts.replace(None, traces.UNKNOWN)``.
+* ``NaN`` is an ordinary number: ``NaN + 1`` is ``NaN``, so is a mean that
+  includes it, and ``NaN < 1`` is ``False``. Where traces asks whether two
+  values are the same (``==``, ``equals``, ``eq``, ``compact``,
+  ``replace``), ``NaN`` is the same as ``NaN``.
+* ``ts.replace(old, new)`` has ``new`` wherever the value is ``old``, the
+  default included, at the same times. Use it where data says "not known"
+  its own way: ``ts.replace(None, UNKNOWN)``, ``ts.replace(-999, UNKNOWN)``;
+  or the other way, ``ts.replace(UNKNOWN, 0)``.
+* ``traces.UNKNOWN`` is a single object: copies and pickles of it are the
+  same object, and it is only equal to itself. ``bool(UNKNOWN)``,
+  arithmetic and ordering raise ``TypeError``, so that it can't silently
+  count as false or spread through code that doesn't expect it. It's
+  traces' operations that carry it through. ``to_json`` raises for it
+  unless ``value_transform`` turns it into something JSON can hold.
 
 Events
 ------

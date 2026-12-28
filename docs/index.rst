@@ -138,6 +138,9 @@ an error over unknown time unless you say what to do with it.
     >>> light.unknown_intervals(2, 10)
     [(6, 8)]
 
+``None`` and ``NaN`` are ordinary values, not unknown. If your data uses
+``None`` for "not known", say so once: ``ts.replace(None, traces.UNKNOWN)``.
+
 :doc:`semantics` has all of the rules.
 
 Tracking discrete events
