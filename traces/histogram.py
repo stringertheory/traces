@@ -5,7 +5,6 @@ import math
 import numbers
 from fractions import Fraction
 
-from .sorted_dict import SortedDict
 from .unknown import UNKNOWN
 from .utils import _none_error, fine, pairwise, plain
 
@@ -52,6 +51,19 @@ def _add_up(weighted):
     return counts
 
 
+def _in_order(keys):
+    """The keys sorted, or as they are if they can't be: NaN and sets have
+    no place in an order, and some values can't be compared at all.
+    """
+    keys = list(keys)
+    if any(_is_nan(key) or isinstance(key, frozenset) for key in keys):
+        return keys
+    try:
+        return sorted(keys)
+    except TypeError:
+        return keys
+
+
 def _explain_none(method):
     """The same method, with a note on None if it fails because None is
     one of the values.
@@ -63,7 +75,7 @@ def _explain_none(method):
         try:
             return method(self, *args, **kwargs)
         except TypeError as error:
-            explained = _none_error(error, self.keys())
+            explained = _none_error(error, self._d)
             if explained is None:
                 raise
             raise explained from error
@@ -98,10 +110,14 @@ def _between(v0, v1, share):
 
 
 class Histogram:
+    """Counts of values, kept in a plain dict and put in order when they
+    are read in order.
+    """
+
     @classmethod
     def from_dict(cls, in_dict):
         self = cls()
-        self._fill(in_dict)
+        self._d = {_one_nan(key): count for key, count in in_dict.items()}
         return self
 
     @classmethod
@@ -109,32 +125,16 @@ class Histogram:
         """A Histogram of (value, count) pairs, adding up the counts of
         each value.
         """
-        return cls.from_dict(_add_up(weighted))
+        self = cls()
+        self._d = _add_up(weighted)
+        return self
 
     def __init__(self, data=()):
-        self._d = SortedDict()
-        self._fill(_add_up((datum, 1) for datum in data))
-
-    def _fill(self, counts):
-        try:
-            # sorting once is much faster than one key at a time
-            self._d = SortedDict(counts)
-        except (TypeError, ValueError):
-            # NaN, sets, or keys that can't be compared with each other
-            for key, value in counts.items():
-                self[key] = value
-
-    def _use_unsorted(self):
-        """Switch to a plain dict when keys are unorderable."""
-        if isinstance(self._d, dict):
-            return
-        self._d = dict(self._d.items())
+        self._d = _add_up((datum, 1) for datum in data)
 
     def __setstate__(self, state):
-        self.__dict__.update(state)
-        if isinstance(self._d, dict):
-            # NaN is another object after pickling
-            self._d = {_one_nan(key): n for key, n in self._d.items()}
+        # NaN is another object after pickling
+        self._d = {_one_nan(key): n for key, n in state["_d"].items()}
 
     def __repr__(self):
         items = ", ".join(f"{k!r}: {v!r}" for k, v in self.items())
@@ -143,35 +143,16 @@ class Histogram:
     def __getitem__(self, key):
         key = _one_nan(key)
         try:
-            result = self._d[key]
-        except KeyError:
-            result = 0
+            return self._d.get(key, 0)
         except TypeError as error:
-            if "unhashable" in str(error):
-                raise _unhashable(key) from error
-
-            raise
-        return result
+            raise _unhashable(key) from error
 
     def __setitem__(self, key, value):
-        if _is_nan(key):
-            # NaN has no place in a sorted list
-            key = _one_nan(key)
-            self._use_unsorted()
-        elif isinstance(key, frozenset):
-            # neither has a set: of two sets, both can be not smaller
-            self._use_unsorted()
-
+        key = _one_nan(key)
         try:
             self._d[key] = value
-        except TypeError:
-            try:
-                hash(key)
-            except TypeError as error:
-                raise _unhashable(key) from error
-            # hashable, so there is no order between this and the others
-            self._use_unsorted()
-            self._d[key] = value
+        except TypeError as error:
+            raise _unhashable(key) from error
 
     def __contains__(self, key):
         return _one_nan(key) in self._d
@@ -183,37 +164,26 @@ class Histogram:
         return bool(self._d)
 
     def __iter__(self):
-        return iter(self._d)
+        return iter(self.keys())
 
     def __eq__(self, other):
         if isinstance(other, Histogram):
-            return dict(self.items()) == dict(other.items())
+            return self._d == other._d
         return NotImplemented
 
-    def __ne__(self, other):
-        result = self.__eq__(other)
-        if result is NotImplemented:
-            return result
-        return not result
-
     def keys(self):
-        if isinstance(self._d, dict):
-            return list(self._d.keys())
-        return self._d.keys()
+        """The values counted, in order if they have one."""
+        return _in_order(self._d)
 
     def values(self):
-        if isinstance(self._d, dict):
-            return list(self._d.values())
-        return self._d.values()
+        return [self._d[key] for key in self.keys()]
 
     def items(self):
-        if isinstance(self._d, dict):
-            return list(self._d.items())
-        return self._d.items()
+        return [(key, self._d[key]) for key in self.keys()]
 
     def total(self):
         """Sum of values."""
-        return sum(self.values())
+        return sum(self._d.values())
 
     def _has_unknown(self):
         """Whether UNKNOWN is one of the values, with a count that isn't
@@ -222,14 +192,14 @@ class Histogram:
 
         """
         return self[UNKNOWN] != 0 or not any(
-            count != 0 for count in self.values()
+            count != 0 for count in self._d.values()
         )
 
     def _prepare_for_stats(self):
         """List of (value, count) without zero counts, and the total."""
         clean = [
             (plain(value), plain(count))
-            for value, count in self.items()
+            for value, count in self._d.items()
             if count != 0
         ]
         return clean, sum(count for _, count in clean)
@@ -291,7 +261,7 @@ class Histogram:
         """
         total = self.total()
         return Histogram.from_dict(
-            {value: count / total for value, count in self.items()}
+            {value: count / total for value, count in self._d.items()}
         )
 
     def _observed(self, include_zero=False):
@@ -303,21 +273,20 @@ class Histogram:
         """
         items = [
             (key, plain(count))
-            for key, count in self.items()
+            for key, count in self._d.items()
             if count > 0 or (include_zero and key is not UNKNOWN)
         ]
         for key, count in items:
             if _is_nan(key):
                 return [(key, count)]
-        if isinstance(self._d, dict):
-            try:
-                items.sort(key=lambda item: item[0])
-            except TypeError as error:
-                msg = f"can't put the values in order: {error}"
-                raise UnorderableElements(msg) from error
-            if any(not low <= high for (low, _), (high, _) in pairwise(items)):
-                msg = "can't put the values in order"
-                raise UnorderableElements(msg)
+        try:
+            items.sort(key=lambda item: item[0])
+        except TypeError as error:
+            msg = f"can't put the values in order: {error}"
+            raise UnorderableElements(msg) from error
+        if any(not low <= high for (low, _), (high, _) in pairwise(items)):
+            msg = "can't put the values in order"
+            raise UnorderableElements(msg)
         return items
 
     @_explain_none
