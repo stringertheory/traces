@@ -3,7 +3,6 @@ name: release-main
 on:
   release:
     types: [published]
-    branches: [main]
 
 jobs:
   publish:
@@ -31,6 +30,8 @@ jobs:
 
   deploy-docs:
     needs: publish
+    # Pre-releases (1.0.0a1) go to PyPI but leave the live docs alone.
+    if: ${{ !github.event.release.prerelease }}
     runs-on: ubuntu-latest
     steps:
       - name: Check out
