@@ -84,6 +84,9 @@ reasons are in `docs/principles.md`.
 - `ts.eq`, `ne`, `lt`, `le`, `gt` and `ge`, the time-by-time comparisons, where
   `eq` and `ne` take a `tolerance`. `ts.equals` takes a `tolerance` too.
 - `ts.shift(delta)` moves the measurements; operators never change times.
+- `ts.iter_transitions(start, end)` yields `(time, previous value, value)` for
+  each change, and `rising_edges` and `falling_edges` the ones where the value
+  goes up or down.
 - `ts.replace(old, new)`, for example `ts.replace(None, UNKNOWN)` for data that
   uses `None` for "not known". A `TypeError` caused by `None` in a calculation
   suggests it.

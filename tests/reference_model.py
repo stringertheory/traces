@@ -129,6 +129,19 @@ class Model:
             for t0, t1 in itertools.pairwise(cuts)
         ]
 
+    def transitions(self, start=None, end=None, compact=True):
+        """List of (time, previous value, value) for the measurements in
+        [start, end); with compact, only the ones that change the value.
+        """
+        result = []
+        previous = self.default
+        for t, v in self.points:
+            inside = (start is None or t >= start) and (end is None or t < end)
+            if inside and not (compact and same_value(previous, v)):
+                result.append((t, previous, v))
+            previous = v
+        return result
+
     def stretches(self, start=None, end=None):
         """The longest stretches of [start, end) in which the value is
         truthy, or UNKNOWN: list of (t0, t1, True or UNKNOWN).

@@ -987,6 +987,70 @@ class TimeSeries:
         if interval_t0 < end:
             yield interval_t0, end, interval_value
 
+    def iter_transitions(self, start=None, end=None, compact=True):
+        """Yield (time, previous value, value) for each measurement from
+        `start` to `end` where the value changes. The previous value of
+        the first measurement is the default.
+
+        Args:
+
+            compact (bool): If False, also yield the measurements that
+                repeat the value before them.
+
+            >>> ts = TimeSeries({0: 1, 5: 1, 10: 2})
+            >>> list(ts.iter_transitions())
+            [(0, UNKNOWN, 1), (10, 1, 2)]
+            >>> list(ts.iter_transitions(compact=False))
+            [(0, UNKNOWN, 1), (5, 1, 1), (10, 1, 2)]
+
+        """
+        start, end = self._check_span(start, end)
+        index = self._d.bisect_left(start)
+        previous = self._d.peekitem(index - 1)[1] if index else self.default
+        for time in self._d.islice(index, self._d.bisect_left(end)):
+            value = self._d[time]
+            if not (compact and _same_value(previous, value)):
+                yield time, previous, value
+            previous = value
+
+    def rising_edges(self, start=None, end=None):
+        """Yield (time, previous value, value) for each transition from
+        `start` to `end` where the value goes up. A transition to or from
+        UNKNOWN isn't known to go up, so it isn't one.
+
+            >>> ts = TimeSeries({0: 0, 1: 5, 3: 3, 9: 0})
+            >>> list(ts.rising_edges())
+            [(1, 0, 5)]
+
+        """
+        return self._edges("rising_edges", start, end, operator.lt)
+
+    def falling_edges(self, start=None, end=None):
+        """Yield (time, previous value, value) for each transition from
+        `start` to `end` where the value goes down. A transition to or
+        from UNKNOWN isn't known to go down, so it isn't one.
+
+            >>> ts = TimeSeries({0: 0, 1: 5, 3: 3, 9: 0})
+            >>> list(ts.falling_edges())
+            [(3, 5, 3), (9, 3, 0)]
+
+        """
+        return self._edges("falling_edges", start, end, operator.gt)
+
+    def _edges(self, name, start, end, compare):
+        for time, previous, value in self.iter_transitions(start, end):
+            if previous is UNKNOWN or value is UNKNOWN:
+                continue
+            try:
+                edge = compare(previous, value)
+            except TypeError as error:
+                new = TypeError(f"{name}() at time {time!r}: {error}")
+                raise (
+                    utils._none_error(new, (previous, value)) or new
+                ) from error
+            if edge:
+                yield time, previous, value
+
     def slice(self, start=None, end=None):
         """Return an equivalent TimeSeries that only has points between
         `start` and `end` (always starting at `start`, and ending at `end`

@@ -6,6 +6,7 @@ The rules are in ``docs/semantics.rst``, the model is in
 
 import datetime
 import math
+import operator
 from datetime import timedelta
 from fractions import Fraction
 from zoneinfo import ZoneInfo
@@ -261,6 +262,63 @@ def test_iterperiods(data):
         ],
         [p for p in periods if same(p[2], constant)],
     )
+
+
+@given(st.data())
+def test_iter_transitions(data):
+    """A transition is a measurement from start to end, with the value
+    before it, and only one that changes the value unless compact=False.
+    """
+    axis = data.draw(axes(ORDERED_AXES))
+    ts, model = data.draw(pairs(axis, any_values()))
+    window = data.draw(windows(axis, optional=True))
+    start, end = resolve(*window)
+    compact = data.draw(st.booleans())
+    if is_backwards(lambda: list(ts.iter_transitions(*window)), start, end):
+        return
+    result = [
+        (real(t), v0, v1)
+        for t, v0, v1 in ts.iter_transitions(*window, compact=compact)
+    ]
+    expected = model.transitions(start, end, compact)
+    assert len(result) == len(expected)
+    for (t, *values), (t_, *values_) in zip(result, expected, strict=True):
+        assert t == t_
+        assert all(map(same, values, values_))
+
+
+@pytest.mark.parametrize(
+    ("name", "compare"),
+    [("rising_edges", operator.lt), ("falling_edges", operator.gt)],
+)
+@given(data=st.data())
+def test_edges(data, name, compare):
+    """An edge is a transition in which the value goes up (or down). One
+    to or from UNKNOWN isn't, and values that can't be compared raise.
+    """
+    axis = data.draw(axes(ORDERED_AXES))
+    ts, model = data.draw(pairs(axis, any_values()))
+    window = data.draw(windows(axis, optional=True))
+    start, end = resolve(*window)
+    edges = getattr(ts, name)
+    if is_backwards(lambda: list(edges(*window)), start, end):
+        return
+    expected = []
+    for t, v0, v1 in model.transitions(start, end):
+        if UNKNOWN in (v0, v1):
+            continue
+        try:
+            if compare(v0, v1):
+                expected.append((t, v0, v1))
+        except TypeError:
+            with pytest.raises(TypeError, match=name):
+                list(edges(*window))
+            return
+    result = [(real(t), v0, v1) for t, v0, v1 in edges(*window)]
+    assert len(result) == len(expected)
+    for (t, *values), (t_, *values_) in zip(result, expected, strict=True):
+        assert t == t_
+        assert all(map(same, values, values_))
 
 
 @given(st.data())

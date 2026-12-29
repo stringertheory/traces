@@ -245,6 +245,14 @@ Periods and slices
   keeps the periods equal to a constant, or for which ``value(t0, t1, v)``
   is truthy. ``compact=True`` joins neighbouring periods with the same
   value.
+* ``iter_transitions(start, end, compact)`` yields ``(t, previous, value)``
+  for each measurement in ``[start, end)``, where ``previous`` is the value
+  before it (the default, for the first). It leaves out measurements that
+  repeat the value before them, unless ``compact=False``.
+* ``rising_edges(start, end)`` and ``falling_edges(start, end)`` are the
+  transitions in which ``previous < value`` (or ``>``). A transition to or
+  from ``UNKNOWN`` isn't known to go either way, so it isn't an edge, and
+  values that can't be compared raise.
 * ``slice(start, end)`` has the same value as the original everywhere in
   ``[start, end]``, with measurements at exactly ``start``, ``end`` and the
   measurements between them. A ``start`` or ``end`` that is left out isn't

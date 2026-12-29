@@ -498,6 +498,7 @@ unreleased work in pull request #298:
 - `t in ts` checks for a measurement at time `t`.
 - `< <= > >=` work time by time, and `eq`, `ne`, `lt`, `le`, `gt`, `ge`,
   `all`, `any`, `is_known`, `unknown_intervals`, `measured_span`,
-  `shift` and `replace` are new.
+  `shift`, `replace`, `iter_transitions`, `rising_edges` and
+  `falling_edges` are new.
 - `a == b` counts `NaN` as the same as `NaN`.
 - `None`, complex numbers and sets can't be times.
