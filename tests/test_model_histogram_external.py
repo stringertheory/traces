@@ -713,6 +713,27 @@ def test_very_large_floats(name, values):
     assert min(values) <= function(Histogram(values)) <= max(values)
 
 
+@given(
+    st.dictionaries(
+        st.floats(allow_nan=False, allow_infinity=False),
+        st.one_of(
+            st.integers(1, 10),
+            st.floats(1e-6, 1e6),
+        ),
+        min_size=1,
+        max_size=4,
+    )
+)
+def test_mean_is_between_the_values(counts):
+    """Rounding never puts the mean outside the values, so the mean of
+    one value is that value.
+    """
+    histogram = Histogram()
+    for value, count in counts.items():
+        histogram[value] = count
+    assert min(counts) <= histogram.mean() <= max(counts)
+
+
 @given(st.lists(other_values(), max_size=8))
 def test_only_numbers_have_a_mean(values):
     """With anything that isn't a number there is an error, and never a

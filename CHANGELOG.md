@@ -101,6 +101,8 @@ reasons are in `docs/principles.md`.
 
 ### Fixed
 
+- `Histogram.mean` of floats could be rounded to just outside the values, so
+  the mean of one value wasn't always that value.
 - `mean` and `distribution` counted time at the wrong value for large integer
   times, such as nanoseconds since 1970.
 - `datetime_floor` to weeks could return a later date.

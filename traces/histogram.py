@@ -221,6 +221,14 @@ class Histogram:
             # the sum is too large for a float, but the mean never is
             exact = sum(Fraction(v) * Fraction(count) for v, count in clean)
             return float(exact / Fraction(total))
+        if isinstance(mean, float) and all(count > 0 for _, count in clean):
+            # rounding can put it just outside the values, where it never is
+            lowest = min(value for value, _ in clean)
+            highest = max(value for value, _ in clean)
+            if mean < lowest:
+                return float(lowest)
+            if mean > highest:
+                return float(highest)
         return mean
 
     @_explain_none
