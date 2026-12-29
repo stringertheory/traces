@@ -101,6 +101,9 @@ reasons are in `docs/principles.md`.
 
 ### Fixed
 
+- `mean`, `distribution` and `Histogram` took time that grew with the square of
+  the number of different values: 1.7 s for a `mean` over 100,000 measured
+  floats, now 0.3 s.
 - `Histogram.mean` of floats could be rounded to just outside the values, so
   the mean of one value wasn't always that value.
 - `mean` and `distribution` counted time at the wrong value for large integer

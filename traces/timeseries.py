@@ -1825,11 +1825,10 @@ class TimeSeries:
             unknown=unknown,
             interpolate=interpolate,
         )
-        counter = histogram.Histogram()
-        for t0, t1, value in periods:
-            counter[value] += utils.duration_to_number(
-                _minus(t1, t0), units="seconds"
-            )
+        counter = histogram.Histogram._of_weights(
+            (value, utils.duration_to_number(_minus(t1, t0), units="seconds"))
+            for t0, t1, value in periods
+        )
 
         # divide by total duration if result needs to be normalized
         if normalized:

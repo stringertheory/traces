@@ -33,6 +33,25 @@ def _one_nan(key):
     return key
 
 
+def _unhashable(key):
+    return UnhashableType(
+        f"Can't make histogram of unhashable type ({type(key)})"
+    )
+
+
+def _add_up(weighted):
+    """A dict of the total count of each value in (value, count) pairs."""
+    counts = {}
+    for value, count in weighted:
+        key = _one_nan(value)
+        try:
+            known = key in counts
+        except TypeError as error:
+            raise _unhashable(key) from error
+        counts[key] = counts[key] + count if known else count
+    return counts
+
+
 def _explain_none(method):
     """The same method, with a note on None if it fails because None is
     one of the values.
@@ -82,15 +101,28 @@ class Histogram:
     @classmethod
     def from_dict(cls, in_dict):
         self = cls()
-        for key, value in in_dict.items():
-            self[key] = value
+        self._fill(in_dict)
         return self
+
+    @classmethod
+    def _of_weights(cls, weighted):
+        """A Histogram of (value, count) pairs, adding up the counts of
+        each value.
+        """
+        return cls.from_dict(_add_up(weighted))
 
     def __init__(self, data=()):
         self._d = SortedDict()
+        self._fill(_add_up((datum, 1) for datum in data))
 
-        for datum in data:
-            self[datum] += 1
+    def _fill(self, counts):
+        try:
+            # sorting once is much faster than one key at a time
+            self._d = SortedDict(counts)
+        except (TypeError, ValueError):
+            # NaN, sets, or keys that can't be compared with each other
+            for key, value in counts.items():
+                self[key] = value
 
     def _use_unsorted(self):
         """Switch to a plain dict when keys are unorderable."""
@@ -116,8 +148,7 @@ class Histogram:
             result = 0
         except TypeError as error:
             if "unhashable" in str(error):
-                msg = f"Can't make histogram of unhashable type ({type(key)})"
-                raise UnhashableType(msg) from error
+                raise _unhashable(key) from error
 
             raise
         return result
@@ -137,8 +168,7 @@ class Histogram:
             try:
                 hash(key)
             except TypeError as error:
-                msg = f"Can't make histogram of unhashable type ({type(key)})"
-                raise UnhashableType(msg) from error
+                raise _unhashable(key) from error
             # hashable, so there is no order between this and the others
             self._use_unsorted()
             self._d[key] = value
@@ -260,10 +290,9 @@ class Histogram:
 
         """
         total = self.total()
-        result = Histogram()
-        for value, count in self.items():
-            result[value] = count / total
-        return result
+        return Histogram.from_dict(
+            {value: count / total for value, count in self.items()}
+        )
 
     def _observed(self, include_zero=False):
         """List of (value, count) pairs in order of value, without values
@@ -384,11 +413,6 @@ class Histogram:
         )[0]
 
     def add(self, other):
-        result = Histogram()
-        for key, value in self.items():
-            result[key] += value
-        for key, value in other.items():
-            result[key] += value
-        return result
+        return Histogram._of_weights([*self.items(), *other.items()])
 
     __add__ = add
