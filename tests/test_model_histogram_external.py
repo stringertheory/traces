@@ -166,6 +166,61 @@ def test_equality(pair_a, pair_b, copy):
     assert a != dict(rows_a)
 
 
+WIDTHS = st.sampled_from([1, 2, 10, 1000, 0.1, 0.5, 2.5, Fraction(1, 3)])
+
+
+def start_of_bin(value, width):
+    """The k * width with k * width <= value < (k + 1) * width, in the
+    arithmetic of value and width.
+    """
+    k = math.floor(Fraction(value) / Fraction(width))
+    while k * width > value:
+        k -= 1
+    while (k + 1) * width <= value:
+        k += 1
+    return k * width
+
+
+@given(histograms(numbers(unknown=True, nan=True)), WIDTHS)
+def test_bin(pair, width):
+    """Each value moves to the start of its bin, at whole multiples of the
+    width, and the counts in each bin add up. NaN and UNKNOWN stay.
+    """
+    histogram, rows = pair
+    expected = add_up(
+        [
+            (v if v is UNKNOWN or is_nan(v) else start_of_bin(v, width), n)
+            for v, n in rows
+        ]
+    )
+    assert same_histogram(histogram.bin(width), expected)
+    assert as_dict(histogram.items()) == as_dict(rows)
+
+
+@given(
+    st.lists(
+        st.fractions(-50, 50, max_denominator=4),
+        min_size=2,
+        max_size=6,
+        unique=True,
+    ),
+    st.data(),
+)
+def test_bin_with_edges(edges, data):
+    """Each value moves to the edge that starts its bin; a value outside
+    of the edges raises.
+    """
+    edges = sorted(edges)
+    values = st.one_of(numbers(), st.sampled_from(edges))
+    histogram, rows = data.draw(histograms(values))
+    if any(not edges[0] <= v < edges[-1] for v, _ in rows):
+        with pytest.raises(ValueError, match="isn't in a bin"):
+            histogram.bin(edges)
+        return
+    expected = add_up([(max(e for e in edges if e <= v), n) for v, n in rows])
+    assert same_histogram(histogram.bin(edges), expected)
+
+
 @given(histograms(any_values()), histograms(any_values()))
 def test_add(pair_a, pair_b):
     """Adding two histograms adds the counts of each value, and doesn't

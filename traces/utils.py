@@ -515,6 +515,29 @@ _LARGER = {
 }
 
 
+def multiple_below(value, width):
+    """The k such that k * width <= value < (k + 1) * width."""
+    if isinstance(value, numbers.Rational) and isinstance(
+        width, numbers.Rational
+    ):
+        k = value // width
+    else:
+        k = math.floor(value / width)
+    # by rounding, k can be one off either way
+    if k * width > value:
+        k -= 1
+    elif (k + 1) * width <= value:
+        k += 1
+    return k
+
+
+def check_bin_width(width):
+    """Raise unless `width` is a number above 0."""
+    if isinstance(width, bool) or not 0 < width < float("inf"):
+        msg = f"the size of the bins has to be above 0, got {width!r}"
+        raise ValueError(msg)
+
+
 def divides_evenly(unit, n_units):
     """Whether `n_units` of `unit` divide the next larger unit evenly."""
     return unit == "years" or n_units in _EVEN_COUNTS.get(unit, ())

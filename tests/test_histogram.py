@@ -1,3 +1,7 @@
+import datetime
+
+import pytest
+
 import traces
 
 
@@ -60,3 +64,39 @@ def test_histogram_stats_of_nothing():
     assert histogram.mean() == 6
     assert histogram.max() == 7
     assert histogram.min() == 5
+
+
+def test_bin():
+    histogram = traces.Histogram.from_dict({3: 1, 14: 2.5, 17: 1, -3: 1})
+    assert list(histogram.bin(10).items()) == [(-10, 1), (0, 1), (10, 3.5)]
+    by_edges = histogram.bin([-10, 0, 15, 30])
+    assert list(by_edges.items()) == [(-10, 1), (0, 3.5), (15, 1)]
+
+
+def test_bin_of_dates():
+    dates = [datetime.date(2024, 2, 1), datetime.date(2024, 5, 20)]
+    binned = traces.Histogram(dates).bin("3mo")
+    assert list(binned) == [
+        datetime.date(2024, 1, 1),
+        datetime.date(2024, 4, 1),
+    ]
+
+
+@pytest.mark.parametrize(
+    ("data", "bins", "error"),
+    [
+        ([1], 0, ValueError),
+        ([1], -2, ValueError),
+        ([1], [0, 0, 1], ValueError),
+        ([1], [], ValueError),
+        ([-3], [0, 30], ValueError),
+        ([30], [0, 30], ValueError),
+        ([1], "2 days", ValueError),
+        (["a"], 10, TypeError),
+        ([None], 10, TypeError),
+        ([1], object(), TypeError),
+    ],
+)
+def test_bin_that_raises(data, bins, error):
+    with pytest.raises(error):
+        traces.Histogram(data).bin(bins)

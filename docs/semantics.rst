@@ -282,6 +282,14 @@ Histogram
   statistic.
 * All ``NaN`` keys are the same key. If one was observed, every statistic
   is ``NaN`` (unless ``UNKNOWN`` was observed too).
+* ``bin(bins)`` moves each value to the start of its bin and adds up the
+  counts in each bin, with the same ``bins`` as ``TimeSeries.bin``: a
+  number gives bins at its whole multiples, counted from 0, so ``k *
+  width <= value < (k + 1) * width``; a calendar unit like ``"3mo"`` bins
+  dates and datetimes; a list of edges gives the bins from each edge to
+  the next, and a value outside of them raises ``ValueError``. ``NaN`` and
+  ``UNKNOWN`` stay as they are, and other values that can't be put in a
+  bin raise ``TypeError``.
 * Order statistics of values that can't be ordered raise
   ``UnorderableElements``, a ``TypeError``. ``None`` is an ordinary value,
   so it can't be averaged with numbers.

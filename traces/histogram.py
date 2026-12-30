@@ -5,6 +5,7 @@ import math
 import numbers
 from fractions import Fraction
 
+from . import utils
 from .unknown import UNKNOWN
 from .utils import _none_error, fine, pairwise, plain
 
@@ -107,6 +108,39 @@ def _between(v0, v1, share):
         if math.isinf(float(v1 - v0)):
             return v0 * (1 - share) + v1 * share
     return (v1 - v0) * share + v0
+
+
+def _bin_function(bins):
+    """A function from a value to the start of its bin."""
+    if isinstance(bins, str):
+        unit, n_units = utils.parse_bin_size(bins)
+        return lambda value: utils.floor_same_type(value, unit, n_units)
+    if isinstance(bins, numbers.Number):
+        utils.check_bin_width(bins)
+        return lambda value: utils.multiple_below(value, bins) * bins
+    try:
+        edges = list(bins)
+    except TypeError:
+        msg = f"{bins!r} isn't a size of bins or a list of their edges"
+        raise TypeError(msg) from None
+    for before, after in pairwise(edges):
+        if not before < after:
+            msg = (
+                "the edges of the bins have to increase, but "
+                f"{before!r} is followed by {after!r}"
+            )
+            raise ValueError(msg)
+
+    def start_of_bin(value):
+        if len(edges) < 2:
+            msg = f"there are no bins for {value!r} with the edges {edges!r}"
+            raise ValueError(msg)
+        if not edges[0] <= value < edges[-1]:
+            msg = f"{value!r} isn't in a bin from {edges[0]!r} to {edges[-1]!r}"
+            raise ValueError(msg)
+        return edges[bisect.bisect_right(edges, value) - 1]
+
+    return start_of_bin
 
 
 class Histogram:
@@ -383,5 +417,48 @@ class Histogram:
 
     def add(self, other):
         return Histogram._of_weights([*self.items(), *other.items()])
+
+    @_explain_none
+    def bin(self, bins):
+        """A Histogram with each value moved to the start of its bin, and
+        the counts in each bin added up.
+
+        Args:
+
+            bins: The size of the bins, or a list of their edges.
+
+                - A number gives bins of that width, at whole multiples of
+                  it: with 10, 23 is in the bin from 20 to 30.
+                - For dates and datetimes, a size is a unit of the
+                  calendar, like "day" or "3mo", as for `TimeSeries.bin`.
+                - A list of edges, like `[0, 1, 5, 20]`, gives the bins
+                  from each edge to the next. A value outside of them
+                  raises.
+
+            NaN and UNKNOWN aren't in a bin, and stay as they are.
+
+            A float width gives float bins, with float rounding: 0.3 is
+            in the bin from 0.2 with a width of 0.1, because 0.3 / 0.1 is
+            2.9999999999999996. Use a Fraction or Decimal, or edges, for
+            exact bins.
+
+        >>> Histogram([3, 14, 17, 25, 28]).bin(10)
+        Histogram({0: 1, 10: 2, 20: 2})
+
+        """
+        bin_of = _bin_function(bins)
+
+        def key(value):
+            if value is UNKNOWN or _is_nan(value):
+                return value
+            try:
+                return bin_of(value)
+            except TypeError as error:
+                msg = f"{value!r} can't be put in a bin of {bins!r}"
+                raise TypeError(msg) from error
+
+        return Histogram._of_weights(
+            (key(value), count) for value, count in self._d.items()
+        )
 
     __add__ = add

@@ -9,7 +9,6 @@ import csv
 import datetime
 import decimal
 import itertools
-import math
 import numbers
 import operator
 import re
@@ -310,20 +309,8 @@ def _edges_of_size(size, start, end):
         )
         raise TypeError(msg)
     width = _as_duration(size, start)
-    if not 0 < width < float("inf"):
-        msg = f"the size of the bins has to be above 0, got {size!r}"
-        raise ValueError(msg)
-    if isinstance(start, numbers.Rational) and isinstance(
-        width, numbers.Rational
-    ):
-        k = start // width
-    else:
-        k = math.floor(start / width)
-    # by rounding, k can be one off either way
-    if k * width > start:
-        k -= 1
-    elif (k + 1) * width <= start:
-        k += 1
+    utils.check_bin_width(width)
+    k = utils.multiple_below(start, width)
     edges = [k * width]
     while edges[-1] < end:
         k += 1
