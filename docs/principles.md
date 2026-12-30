@@ -46,16 +46,16 @@ a == b                       # False
 
 Every kind of operation falls into one of these groups:
 
-| Group                                      | Examples                                                                   | About                                     | Returns                                 |
-| ------------------------------------------ | -------------------------------------------------------------------------- | ----------------------------------------- | --------------------------------------- |
-| Questions about the record                 | `len`, `is_empty`, `t in ts`, `iter`, `==`, `repr`, `to_json`, `first_key` | record                                    | a plain value                           |
-| Lookup                                     | `ts[t]`, `get`                                                             | function                                  | one value                               |
-| Time by time, one series                   | `-ts`, `abs`, `~`, `to_bool`, `map`, `ts > 3`                              | function                                  | a TimeSeries                            |
-| Time by time, several series or a constant | `a + b`, `a & b`, `a.eq(b)`, `operation`, `merge`                          | function                                  | a TimeSeries                            |
-| Reductions over a time range               | `mean`, `distribution`, `all`, `any`, `equals`                             | function                                  | one value                               |
-| New times                                  | `slice`, `sample`, `moving_average`, `bin`                                 | function                                  | a TimeSeries, at times the call chooses |
-| Edits                                      | `ts[t] = v`, `set_many`, `del ts[t]`, `compact`                            | record                                    | nothing; the series changes             |
-| Changes and intervals                      | `iterintervals`, `iterperiods`, `iter_transitions`                         | either, chosen by an option (principle 8) | intervals or changes                    |
+| Group                                      | Examples                                                                   | About                                     | Returns                                                                                        |
+| ------------------------------------------ | -------------------------------------------------------------------------- | ----------------------------------------- | ---------------------------------------------------------------------------------------------- |
+| Questions about the record                 | `len`, `is_empty`, `t in ts`, `iter`, `==`, `repr`, `to_json`, `first_key` | record                                    | a plain value                                                                                  |
+| Lookup                                     | `ts[t]`, `get`                                                             | function                                  | one value                                                                                      |
+| Time by time, one series                   | `-ts`, `abs`, `~`, `to_bool`, `map`, `ts > 3`                              | function                                  | a TimeSeries                                                                                   |
+| Time by time, several series or a constant | `a + b`, `a & b`, `a.eq(b)`, `operation`, `merge`                          | function                                  | a TimeSeries                                                                                   |
+| Reductions over a time range               | `mean`, `distribution`, `all`, `any`, `equals`                             | function                                  | one value                                                                                      |
+| New times                                  | `slice`, `sample`, `moving_average`, `bin`                                 | function                                  | a TimeSeries (`slice`), or results by time: a list of pairs, a dict (`bin`) or a pandas Series |
+| Edits                                      | `ts[t] = v`, `set_many`, `del ts[t]`, `compact`                            | record                                    | nothing; the series changes                                                                    |
+| Changes and intervals                      | `iterintervals`, `iterperiods`, `iter_transitions`                         | either, chosen by an option (principle 8) | intervals or changes                                                                           |
 
 Note that `compact` changes the record and never the function: that's
 what makes a measurement it removes one that "repeats the value".
@@ -502,5 +502,6 @@ unreleased work in pull request #298:
   `falling_edges` are new.
 - `a == b` counts `NaN` as the same as `NaN`.
 - `None`, complex numbers and sets can't be times.
+- `bin` returns a plain `dict`.
 - `rebin` and `bin(smaller=...)` are removed: `bin` takes one pass over
   the data, so adding up smaller bins doesn't save much.

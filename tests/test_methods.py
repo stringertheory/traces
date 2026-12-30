@@ -271,8 +271,7 @@ def test_bin():
     mask[start + 5 * span / 10] = True
 
     binned = ts.bin("weeks", mask=mask)
-    first = binned.peekitem(0)
-    last = binned.peekitem()
+    first, *_, last = binned.items()
 
     # the mask ends in the middle of the last week, which counts too
     assert len(binned) == 8

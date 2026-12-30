@@ -1680,7 +1680,8 @@ class TimeSeries:
 
         Returns:
 
-            A :obj:`SortedDict` from the start of each bin to its result.
+            A dict from the start of each bin to its result, in time
+            order.
 
         """
         if mask is not None and (start is None or end is None):
@@ -1688,12 +1689,12 @@ class TimeSeries:
             # does, which is finite or there's no answer
             counted = list(self._stretches(-infinity.inf, infinity.inf, mask))
             if not counted:
-                return SortedDict()
+                return {}
             start = counted[0][0] if start is None else start
             end = counted[-1][1] if end is None else end
         self._check_finite_span("bin", start, end, "ts.bin(unit, {})")
         if utils.real_time(start) == utils.real_time(end):
-            return SortedDict()
+            return {}
 
         ts = self._in_real_time()
         zone = self._time_zone(start)
@@ -1717,7 +1718,7 @@ class TimeSeries:
         )
         bins = utils.bin_edges(first, end, unit, n_units)
 
-        result = SortedDict()
+        result = {}
         for bin_start, bin_end in utils.pairwise(bins):
             result[bin_start] = function(
                 utils.real_time(bin_start), utils.real_time(bin_end), **kwargs

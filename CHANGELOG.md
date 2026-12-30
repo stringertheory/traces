@@ -57,6 +57,8 @@ reasons are in `docs/principles.md`.
 - Durations are real elapsed time for datetimes with a `ZoneInfo`: a day on which
   the clocks change counts 23 or 25 hours.
 - `bin()` keeps the last bin if the data ends in the middle of it.
+- `bin()` returns a plain `dict` from the start of each bin to its result, in
+  time order, instead of the internal `SortedDict`.
 - `bin(smaller=...)` and `TimeSeries.rebin`, its undocumented helper, are
   removed. `bin` takes one pass over the data, however many bins there are, so
   adding up smaller bins only saved that one pass. Histograms add up with `+`.
