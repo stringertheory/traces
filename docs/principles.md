@@ -383,12 +383,38 @@ about it: `is_known()` (a TimeSeries of `True`/`False`),
 
 ## 7. One option, one name, one meaning
 
-An option with the same job has the same name in every method, and the
-same meaning:
+Options belong to a kind of operation. To decide which ones a method
+needs, compare it with other methods that answer the same kind of
+question.
+
+1. **Consistency.** Give the same choice the same name and meaning
+   everywhere. For example, `compact=True` leaves out repeated values
+   whether you're merging series or iterating over periods.
+2. **Completeness.** Offer the same choices wherever they matter. If a
+   method repeats a calculation, ask which options affect each answer.
+   For example, `sample` is a series of lookups, so it takes the same
+   `interpolate` option as `get`.
+3. **Minimality.** For each option, give an example where changing it
+   changes the answer in a way that makes sense for the method. A
+   repeated measurement can appear in `iter_transitions(compact=False)`.
+   It can never be a rising edge, so `rising_edges` has no `compact`
+   option.
+
+```python
+ts = TimeSeries({0: 0, 10: 10})
+ts.sample(5, 0, 10)                        # [(0, 0), (5, 0), (10, 10)]
+ts.sample(5, 0, 10, interpolate="linear")  # [(0, 0), (5, 5.0), (10, 10)]
+```
+
+Each sample agrees with `ts.get(t, interpolate=...)` at that time.
+The first call keeps both zeros because the caller asked for a sample
+every five units of time. Dropping the second zero would leave a hole
+in the grid.
 
 | Option         | Meaning                                                                       |
 | -------------- | ----------------------------------------------------------------------------- |
-| `start`, `end` | the time range; `start` is included and `end` isn't                           |
+| `start`, `end` | the time range, usually including `start` and excluding `end`                 |
+| `mask`         | a series that selects the stretches of time where its value is truthy         |
 | `compact`      | `True`: leave out measurements that only repeat the value before them         |
 | `unknown`      | what to do with unknown values or time: `"raise"`, `"exclude"`, `"propagate"` |
 | `interpolate`  | `"previous"` or `"linear"` (principle 9)                                      |
@@ -408,9 +434,9 @@ Its default comes from:
    `compact=False` also reports measurements where the value stayed the
    same.
 2. **Otherwise, the choice that keeps information.** You can always
-   remove information later, but you can't get it back. So operators,
-   `merge`, `sample`, `iterperiods` and the other methods default to
-   `compact=False`.
+   remove information later, but you can't get it back. So `merge` and
+   `iterperiods` default to `compact=False`, and operators keep every
+   measurement time.
 
 ```python
 a = TimeSeries({0: 1, 5: 1, 10: 2})
@@ -470,7 +496,9 @@ Ask in order:
 6. What does it do with `UNKNOWN`? Time by time it carries it through,
    reductions raise, and comparisons of series match it. `None` and
    `NaN` get no special treatment (principle 6).
-7. Does it need an option? Use the names in principle 7.
+7. Which choices does it share with similar methods? Use the same
+   names and meanings, and give an example where each choice matters
+   (principle 7).
 8. Could it be about either the record or the function? Add the option
    and choose the default by principle 8.
 9. Does it depend on values between measurements? Then "previous",
