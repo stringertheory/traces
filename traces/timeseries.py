@@ -246,6 +246,25 @@ def _half(window, start):
     return window / 2
 
 
+def _add_up_bins(smaller, unit, n_units):
+    """Bins of `n_units` of `unit`, from the results for smaller bins."""
+    small_starts = sorted(smaller)
+    edges = utils.bin_edges(
+        utils.floor_same_type(small_starts[0], unit, n_units),
+        small_starts[-1],
+        unit,
+        n_units,
+    )
+    result = SortedDict()
+    for small_start in small_starts:
+        start = edges[bisect.bisect_right(edges, small_start) - 1]
+        if start in result:
+            result[start] += smaller[small_start]
+        else:
+            result[start] = smaller[small_start]
+    return result
+
+
 def _as_numpy_duration(value, time):
     """numpy adds a number to a datetime64 in the datetime64's own unit,
     which could be days or nanoseconds, so make it a timedelta64.
@@ -1641,18 +1660,6 @@ class TimeSeries:
 
         return result
 
-    @staticmethod
-    def rebin(binned, key_function):
-        result = SortedDict()
-        for bin_start, value in binned.items():
-            new_bin_start = key_function(bin_start)
-            try:
-                result[new_bin_start] += value
-            except KeyError:
-                result[new_bin_start] = value
-
-        return result
-
     def bin(
         self,
         unit,
@@ -1707,16 +1714,7 @@ class TimeSeries:
             if transform == "mean":
                 msg = "can't add up the means of smaller bins"
                 raise ValueError(msg)
-            small_bins = sorted(smaller)
-            bins = utils.bin_edges(
-                utils.floor_same_type(small_bins[0], unit, n_units),
-                small_bins[-1],
-                unit,
-                n_units,
-            )
-            return self.rebin(
-                smaller, lambda x: bins[bisect.bisect_right(bins, x) - 1]
-            )
+            return _add_up_bins(smaller, unit, n_units)
 
         if mask is not None and (start is None or end is None):
             # the bins go from where the mask first counts to where it last

@@ -288,10 +288,6 @@ def test_bin():
     assert total == pytest.approx(masked_time.total_seconds())
 
 
-def test_rebin():
-    pass
-
-
 def test_npoints():
     ts = traces.TimeSeries()
     ts[0] = 4

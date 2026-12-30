@@ -57,6 +57,8 @@ reasons are in `docs/principles.md`.
 - Durations are real elapsed time for datetimes with a `ZoneInfo`: a day on which
   the clocks change counts 23 or 25 hours.
 - `bin()` keeps the last bin if the data ends in the middle of it.
+- `TimeSeries.rebin` is removed. It was the undocumented helper behind
+  `bin(smaller=...)`, which still works.
 - A time that can't be put in order raises when it's used, with a message
   that says why: `NaN` and `NaT` a `ValueError` (#230), and `None`, complex
   numbers, `pd.NA` and sets a `TypeError`. Times that can't be compared with

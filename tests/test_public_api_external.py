@@ -229,7 +229,6 @@ COVERED = {
     "timeseries.TimeSeries.ne": "operators::test_eq_and_ne",
     "timeseries.TimeSeries.operation": "operators::test_operation",
     "timeseries.TimeSeries.plot": "misc::test_plot_shows_the_data",
-    "timeseries.TimeSeries.rebin": "time::test_rebin",
     "timeseries.TimeSeries.remove": "editing::TestEdits",
     "timeseries.TimeSeries.remove_points_from_interval": "editing::TestEdits",
     "timeseries.TimeSeries.sample": "time::test_sample",

@@ -1105,20 +1105,6 @@ def test_bin_mean_from_smaller_bins():
         ts.bin("days", smaller=smaller, transform="mean")
 
 
-@given(
-    st.dictionaries(st.integers(-20, 20), st.integers(-9, 9)),
-    st.integers(1, 5),
-)
-def test_rebin(binned, size):
-    """Everything with the same new key is added up, in order of key."""
-    result = TimeSeries.rebin(binned, lambda t: t // size)
-    expected = {}
-    for t in binned:
-        together = [v for k, v in binned.items() if k // size == t // size]
-        expected[t // size] = sum(together)
-    assert result.items() == sorted(expected.items())
-
-
 # -- hour of the day and day of the week ------------------------------------
 
 
