@@ -186,15 +186,20 @@ class EventSeries(list):
 
         return ts
 
-    def events_between(self, start, end):
+    def events_between(
+        self, start, end, *, include_start=True, include_end=True
+    ):
         """Count events occurring within a specific time interval.
 
         Counts the number of events that occurred between the specified start and end times,
-        inclusive of both endpoints (closed interval).
+        inclusive of both endpoints (closed interval) unless asked otherwise.
 
         Args:
-            start: The start time of the interval (inclusive)
-            end: The end time of the interval (inclusive)
+            start: The start time of the interval
+            end: The end time of the interval
+            include_start, include_end (bool): Whether to count the
+                events at exactly `start` and `end`, all of them if there
+                are several. Both are True by default.
 
         Returns:
             int: The number of events that occurred within the specified interval.
@@ -209,8 +214,14 @@ class EventSeries(list):
             0
         """
         _check_ordered([start, end])
-        start_idx = self.bisect_left(start)
-        end_idx = self.bisect_right(end)
+        start_idx = (
+            self.bisect_left(start)
+            if include_start
+            else self.bisect_right(start)
+        )
+        end_idx = (
+            self.bisect_right(end) if include_end else self.bisect_left(end)
+        )
         return max(0, end_idx - start_idx)
 
     def iter_interevent_times(self):

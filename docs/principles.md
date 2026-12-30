@@ -411,15 +411,16 @@ The first call keeps both zeros because the caller asked for a sample
 every five units of time. Dropping the second zero would leave a hole
 in the grid.
 
-| Option         | Meaning                                                                       |
-| -------------- | ----------------------------------------------------------------------------- |
-| `start`, `end` | the time range, usually including `start` and excluding `end`                 |
-| `mask`         | a series that selects the stretches of time where its value is truthy         |
-| `compact`      | `True`: leave out measurements that only repeat the value before them         |
-| `unknown`      | what to do with unknown values or time: `"raise"`, `"exclude"`, `"propagate"` |
-| `interpolate`  | `"previous"` or `"linear"` (principle 9)                                      |
-| `default`      | the value before the first measurement                                        |
-| `tolerance`    | how far apart two numbers can be and still count as the same                  |
+| Option                         | Meaning                                                                                |
+| ------------------------------ | -------------------------------------------------------------------------------------- |
+| `start`, `end`                 | the time range, usually including `start` and excluding `end`                          |
+| `include_start`, `include_end` | whether the instant at exactly `start` or `end` counts, where it can change the answer |
+| `mask`                         | a series that selects the stretches of time where its value is truthy                  |
+| `compact`                      | `True`: leave out measurements that only repeat the value before them                  |
+| `unknown`                      | what to do with unknown values or time: `"raise"`, `"exclude"`, `"propagate"`          |
+| `interpolate`                  | `"previous"` or `"linear"` (principle 9)                                               |
+| `default`                      | the value before the first measurement                                                 |
+| `tolerance`                    | how far apart two numbers can be and still count as the same                           |
 
 A new method uses these names before inventing others.
 
@@ -536,6 +537,9 @@ unreleased work in pull request #298:
   argument (`"6 hours"`) or a list of their edges. Counts that don't
   divide the next larger unit evenly raise.
 - `bin` gives the distribution in each bin, without `transform`.
+- `include_start` and `include_end` on `iter_transitions`, the edges,
+  `remove_points_from_interval`, `events_between`, `sample` and
+  `moving_average`, and `include_end` on `all`, `any` and `equals`.
 - `iter_merge_transitions` defaults to `compact=True`, like
   `iter_transitions`.
 - Distributions give durations; `normalized=` is removed, and

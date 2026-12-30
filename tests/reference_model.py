@@ -135,14 +135,26 @@ class Model:
             for t0, t1 in itertools.pairwise(cuts)
         ]
 
-    def transitions(self, start=None, end=None, compact=True):
+    def transitions(
+        self,
+        start=None,
+        end=None,
+        compact=True,
+        include_start=True,
+        include_end=False,
+    ):
         """List of (time, previous value, value) for the measurements in
-        [start, end); with compact, only the ones that change the value.
+        [start, end), or with the ends that are included; with compact,
+        only the ones that change the value.
         """
         result = []
         previous = self.default
         for t, v in self.points:
-            inside = (start is None or t >= start) and (end is None or t < end)
+            after_start = (
+                start is None or t > start or (include_start and t == start)
+            )
+            before_end = end is None or t < end or (include_end and t == end)
+            inside = after_start and before_end
             if inside and not (compact and same_value(previous, v)):
                 result.append((t, previous, v))
             previous = v
@@ -221,14 +233,26 @@ class Model:
     def mean(self, *args, **kwargs):
         return weighted_mean(self.weights(*args, **kwargs))
 
-    def all(self, start=None, end=None, unknown="raise", stop=False, mask=None):
-        """Whether the value is truthy at all times; `any` if `stop`."""
+    def all(
+        self,
+        start=None,
+        end=None,
+        unknown="raise",
+        stop=False,
+        mask=None,
+        include_end=False,
+    ):
+        """Whether the value is truthy at all times; `any` if `stop`. With
+        `include_end`, also at the end of each stretch that counts.
+        """
         values = []
         for s0, s1, counts in self.counted(start, end, mask):
             if counts is UNKNOWN:
                 values.append(UNKNOWN)
             else:
                 values += [v for _, _, v in self.periods(s0, s1)]
+            if include_end and s1 is not None:
+                values.append(UNKNOWN if counts is UNKNOWN else self.at(s1))
         if unknown == "exclude":
             values = [v for v in values if v is not UNKNOWN]
         if unknown == "raise" and UNKNOWN in values:
@@ -238,8 +262,15 @@ class Model:
             return stop
         return UNKNOWN if UNKNOWN in values else not stop
 
-    def any(self, start=None, end=None, unknown="raise", mask=None):
-        return self.all(start, end, unknown, stop=True, mask=mask)
+    def any(
+        self,
+        start=None,
+        end=None,
+        unknown="raise",
+        mask=None,
+        include_end=False,
+    ):
+        return self.all(start, end, unknown, True, mask, include_end)
 
     def n_points(
         self,

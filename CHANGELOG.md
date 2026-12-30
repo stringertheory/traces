@@ -125,6 +125,10 @@ reasons are in `docs/principles.md`.
   `ts.distribution(start, end).bin(10)` bins by value.
 - `mask=` on `all`, `any`, `equals` and `unknown_intervals`, as on `mean`
   (#300).
+- `include_start=` and `include_end=` on `iter_transitions`, `rising_edges`,
+  `falling_edges`, `remove_points_from_interval`, `EventSeries.events_between`,
+  `sample` and `moving_average`, and `include_end=` on `all`, `any` and
+  `equals`, like `n_points`. The defaults keep what each did (#299).
 - `ts.map(function)` applies a function to the value at each time, the default
   included (#170). `map(function, default=x)` uses `x` as the default instead,
   without calling the function for it, like `operation`, and so does
@@ -147,6 +151,8 @@ reasons are in `docs/principles.md`.
 
 ### Fixed
 
+- `mean(interpolate="linear")` over a window that starts or ends at a `Fraction`
+  near a very large float lost the difference, like 1 from 1e16.
 - `bin()` by several hours, minutes or seconds after the clocks skip a time:
   the next bins started at odd hours, like 5am and 7am for 2-hour bins.
 - `mean`, `distribution` and `Histogram` took time that grew with the square of

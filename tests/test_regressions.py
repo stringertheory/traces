@@ -230,3 +230,12 @@ def test_bins_of_a_float_width_start_with_the_bin_of_start():
     bins = TimeSeries(default=1).bin(0.1, start, 0)
     assert len(bins) == 3
     assert next(iter(bins)) <= start
+
+
+def test_linear_mean_of_a_window_of_large_floats():
+    """A Fraction minus a float was a float, so the difference of 1 from
+    1e16 was lost, and the window counted as no time after 1e16.
+    """
+    ts = TimeSeries({1e16: 0, 1e16 + 2: 1})
+    window = (Fraction(10**16) - 1, Fraction(10**16) + 1)
+    assert ts.mean(*window, interpolate="linear", unknown="exclude") == 0.25

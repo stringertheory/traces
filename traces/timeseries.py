@@ -114,6 +114,15 @@ def _merge_unknown_option(operation, unknown, default):
     return unknown
 
 
+def _without_ends(times, start, end, include_start, include_end):
+    """The times, without exactly `start` or `end` unless included."""
+    return [
+        time
+        for time in times
+        if (include_start or time != start) and (include_end or time != end)
+    ]
+
+
 def _same_values(a, b):
     """Whether two lists of values say the same thing, value by value."""
     return all(_same_value(x, y) for x, y in zip(a, b, strict=True))
@@ -975,7 +984,9 @@ class TimeSeries:
             msg = f"no measurement at {time}"
             raise KeyError(msg) from error
 
-    def remove_points_from_interval(self, start, end):
+    def remove_points_from_interval(
+        self, start, end, *, include_start=True, include_end=False
+    ):
         """Remove all measurement points within a specified time interval.
 
         This method removes all measurement points that fall within the interval
@@ -987,6 +998,9 @@ class TimeSeries:
                 there is no lower limit.
             end: The end time of the interval (exclusive). If None,
                 there is no upper limit.
+            include_start, include_end (bool): Whether to remove a
+                measurement at exactly `start` (by default) and `end` (not
+                by default).
 
         Raises:
             ValueError: If start is equal to or after end
@@ -1003,7 +1017,7 @@ class TimeSeries:
         if start is not None and end is not None and start >= end:
             msg = f"start can't be >= end ({start} >= {end})"
             raise ValueError(msg)
-        self._delete_range(start, end, inclusive=(True, False))
+        self._delete_range(start, end, inclusive=(include_start, include_end))
 
     def n_measurements(self):
         """Return the number of measurements in the time series."""
@@ -1165,7 +1179,15 @@ class TimeSeries:
         if interval_t0 < end:
             yield interval_t0, end, interval_value
 
-    def iter_transitions(self, start=None, end=None, compact=True):
+    def iter_transitions(
+        self,
+        start=None,
+        end=None,
+        compact=True,
+        *,
+        include_start=True,
+        include_end=False,
+    ):
         """Yield (time, previous value, value) for each measurement from
         `start` to `end` where the value changes. The previous value of
         the first measurement is the default.
@@ -1175,6 +1197,11 @@ class TimeSeries:
             compact (bool): If False, also yield the measurements that
                 repeat the value before them.
 
+            include_start, include_end (bool): Whether a measurement at
+                exactly `start` (by default) or `end` (not by default)
+                counts. The previous value is the one before it, also if
+                that's outside of the range.
+
             >>> ts = TimeSeries({0: 1, 5: 1, 10: 2})
             >>> list(ts.iter_transitions())
             [(0, UNKNOWN, 1), (10, 1, 2)]
@@ -1183,15 +1210,26 @@ class TimeSeries:
 
         """
         start, end = self._check_span(start, end)
-        index = self._d.bisect_left(start)
+        index = (
+            self._d.bisect_left(start)
+            if include_start
+            else self._d.bisect_right(start)
+        )
+        stop = (
+            self._d.bisect_right(end)
+            if include_end
+            else self._d.bisect_left(end)
+        )
         previous = self._d.peekitem(index - 1)[1] if index else self.default
-        for time in self._d.islice(index, self._d.bisect_left(end)):
+        for time in self._d.islice(index, stop):
             value = self._d[time]
             if not (compact and _same_value(previous, value)):
                 yield time, previous, value
             previous = value
 
-    def rising_edges(self, start=None, end=None):
+    def rising_edges(
+        self, start=None, end=None, *, include_start=True, include_end=False
+    ):
         """Yield (time, previous value, value) for each transition from
         `start` to `end` where the value goes up. A transition to or from
         UNKNOWN isn't known to go up, so it isn't one.
@@ -1201,9 +1239,13 @@ class TimeSeries:
             [(1, 0, 5)]
 
         """
-        return self._edges("rising_edges", start, end, operator.lt)
+        return self._edges(
+            "rising_edges", start, end, operator.lt, include_start, include_end
+        )
 
-    def falling_edges(self, start=None, end=None):
+    def falling_edges(
+        self, start=None, end=None, *, include_start=True, include_end=False
+    ):
         """Yield (time, previous value, value) for each transition from
         `start` to `end` where the value goes down. A transition to or
         from UNKNOWN isn't known to go down, so it isn't one.
@@ -1213,10 +1255,15 @@ class TimeSeries:
             [(3, 5, 3), (9, 3, 0)]
 
         """
-        return self._edges("falling_edges", start, end, operator.gt)
+        return self._edges(
+            "falling_edges", start, end, operator.gt, include_start, include_end
+        )
 
-    def _edges(self, name, start, end, compare):
-        for time, previous, value in self.iter_transitions(start, end):
+    def _edges(self, name, start, end, compare, include_start, include_end):
+        transitions = self.iter_transitions(
+            start, end, include_start=include_start, include_end=include_end
+        )
+        for time, previous, value in transitions:
             if previous is UNKNOWN or value is UNKNOWN:
                 continue
             try:
@@ -1441,6 +1488,9 @@ class TimeSeries:
         end=None,
         interpolate="previous",
         mask=None,
+        *,
+        include_start=True,
+        include_end=True,
     ):
         """Sampling at regular time periods.
 
@@ -1461,6 +1511,11 @@ class TimeSeries:
             mask (:obj:`TimeSeries`, optional): Only sample while the
                 mask is truthy. Sampling starts again at the start of
                 each period in which it is.
+
+            include_start, include_end (bool): Whether to keep a sample
+                at exactly `start` and `end` (both by default). With
+                `include_end=False`, a next call from `end` doesn't repeat
+                that sample. The other samples stay where they are.
 
         Returns:
 
@@ -1487,11 +1542,17 @@ class TimeSeries:
                 stretches[0][0], stretches[-1][1], sampling_period
             )
 
-        times = [
-            time
-            for t0, t1 in stretches
-            for time in self._regular_times(t0, t1, sampling_period)
-        ]
+        times = _without_ends(
+            [
+                time
+                for t0, t1 in stretches
+                for time in self._regular_times(t0, t1, sampling_period)
+            ],
+            start,
+            end,
+            include_start,
+            include_end,
+        )
         if interpolate == "previous":
             values = ts._get_sorted(times)
         elif interpolate == "linear":
@@ -1699,6 +1760,9 @@ class TimeSeries:
         placement="center",
         interpolate="previous",
         unknown="raise",
+        *,
+        include_start=True,
+        include_end=True,
     ):
         """Averaging over regular intervals.
 
@@ -1711,7 +1775,8 @@ class TimeSeries:
         the last measurement, `**ts.measured_span()`. A window can go
         outside of them. `interpolate` and `unknown` are as for `mean`:
         each result is `ts.mean(window_start, window_end, ...)` with the
-        same options.
+        same options. `include_start` and `include_end` are as for
+        `sample`: whether to keep the result at exactly `start` and `end`.
 
         """
         if placement not in ("center", "left", "right"):
@@ -1741,7 +1806,14 @@ class TimeSeries:
         _check_whole_days(start, window, before)
 
         result = []
-        for current_time in self._regular_times(start, end, sampling_period):
+        times = _without_ends(
+            self._regular_times(start, end, sampling_period),
+            start,
+            end,
+            include_start,
+            include_end,
+        )
+        for current_time in times:
             window_start = _minus(current_time, before)
             window_end = _minus(current_time, _minus(before, window))
 
@@ -1968,7 +2040,15 @@ class TimeSeries:
             for t0, t1, value in periods
         )
 
-    def all(self, start=None, end=None, unknown="raise", *, mask=None):
+    def all(
+        self,
+        start=None,
+        end=None,
+        unknown="raise",
+        *,
+        mask=None,
+        include_end=False,
+    ):
         """Whether the value is truthy at all times from `start` to `end`.
         Leaving them out means all time, so the default counts too.
 
@@ -1977,6 +2057,11 @@ class TimeSeries:
             mask (:obj:`TimeSeries`, optional): Only count the time at
                 which the mask is truthy, as for `mean`. If no time
                 counts, the answer is True, like `all([])`.
+
+            include_end (bool): Also count the value at exactly `end`,
+                and at the end of each stretch in which the mask is
+                truthy, like `n_points(include_end=True)`. An end that is
+                the end of time adds nothing.
 
             unknown: What to do if the value is UNKNOWN for some of the
                 time: "raise" (default), "exclude" that time, or
@@ -1990,9 +2075,17 @@ class TimeSeries:
             False
 
         """
-        return self._all_or_any("all", start, end, mask, unknown)
+        return self._all_or_any("all", start, end, mask, unknown, include_end)
 
-    def any(self, start=None, end=None, unknown="raise", *, mask=None):
+    def any(
+        self,
+        start=None,
+        end=None,
+        unknown="raise",
+        *,
+        mask=None,
+        include_end=False,
+    ):
         """Whether the value is truthy at some time from `start` to `end`.
         Leaving them out means all time, so the default counts too.
 
@@ -2001,6 +2094,9 @@ class TimeSeries:
             mask (:obj:`TimeSeries`, optional): Only count the time at
                 which the mask is truthy, as for `mean`. If no time
                 counts, the answer is False, like `any([])`.
+
+            include_end (bool): Also count the value at exactly `end`, as
+                for `all`.
 
             unknown: What to do if the value is UNKNOWN for some of the
                 time: "raise" (default), "exclude" that time, or
@@ -2014,9 +2110,9 @@ class TimeSeries:
             False
 
         """
-        return self._all_or_any("any", start, end, mask, unknown)
+        return self._all_or_any("any", start, end, mask, unknown, include_end)
 
-    def _all_or_any(self, name, start, end, mask, unknown):
+    def _all_or_any(self, name, start, end, mask, unknown, include_end):
         periods = self._weighted_periods(
             name,
             f"ts.{name}({{}})",
@@ -2026,15 +2122,46 @@ class TimeSeries:
             unknown=unknown,
             finite=False,
         )
+        values = [value for _, _, value in periods]
+        if include_end:
+            values += self._values_at_ends(name, start, end, mask, unknown)
         # `all` stops at a falsy value, `any` at a truthy one
         stop = name == "any"
         has_unknown = False
-        for _, _, value in periods:
+        for value in values:
             if value is UNKNOWN:
                 has_unknown = True
             elif bool(value) is stop:
                 return stop
         return UNKNOWN if has_unknown else not stop
+
+    def _values_at_ends(self, name, start, end, mask, unknown):
+        """The value at the end of each stretch of time that counts, with
+        `unknown` applied. A mask that is UNKNOWN makes it UNKNOWN.
+
+        """
+        ts = self._in_real_time()
+        if mask is not None:
+            mask = mask._in_real_time()
+        start, end = ts._check_span(
+            utils.real_time(start), utils.real_time(end)
+        )
+        values = []
+        for _, t1, counts in ts._stretches(start, end, mask):
+            if infinity.is_infinite(t1):
+                continue
+            value = UNKNOWN if counts is UNKNOWN else ts[t1]
+            if value is UNKNOWN and unknown == "raise":
+                msg = (
+                    f"{name}(): the value is UNKNOWN at {t1!r}, which "
+                    "include_end counts.\n"
+                    '  To leave it out:  unknown="exclude"\n'
+                    '  To get UNKNOWN there:  unknown="propagate"'
+                )
+                raise ValueError(msg)
+            if not (value is UNKNOWN and unknown == "exclude"):
+                values.append(value)
+        return values
 
     def _average_linear(self, t0, t1):
         """Average value from t0 to t1 with linear interpolation. There
@@ -2049,8 +2176,8 @@ class TimeSeries:
         right_time, right_value = self._d.peekitem(right_index)
         # only use differences between times, because a time by itself can
         # be too large for a float
-        share = ((t0 - left_time) + (t1 - left_time)) / (
-            2 * (right_time - left_time)
+        share = (_minus(t0, left_time) + _minus(t1, left_time)) / (
+            2 * _minus(right_time, left_time)
         )
         return self.linear_interpolate(left_value, right_value, share)
 
@@ -2924,7 +3051,16 @@ class TimeSeries:
 
     __hash__ = None
 
-    def equals(self, other, start=None, end=None, tolerance=None, *, mask=None):
+    def equals(
+        self,
+        other,
+        start=None,
+        end=None,
+        tolerance=None,
+        *,
+        mask=None,
+        include_end=False,
+    ):
         """Whether two time series have the same value at all times from
         `start` up to, but not including, `end`.
 
@@ -2942,6 +3078,10 @@ class TimeSeries:
             mask (:obj:`TimeSeries`, optional): Only compare at the times
                 at which the mask is truthy. A mask that is UNKNOWN
                 raises.
+
+            include_end (bool): Also compare the values at exactly `end`,
+                and at the end of each stretch in which the mask is
+                truthy.
 
             tolerance (optional): Numbers that are at most this far
                 apart count as the same.
@@ -2973,6 +3113,11 @@ class TimeSeries:
 
         return not any(
             values_differ(t0)
+            or (
+                include_end
+                and not infinity.is_infinite(t1)
+                and values_differ(t1)
+            )
             or any(
                 values_differ(time)
                 for ts in (self, other)

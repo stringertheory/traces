@@ -5,6 +5,7 @@ The rules are in ``docs/semantics.rst``, the model is in
 """
 
 import datetime
+import functools
 import itertools
 import math
 import operator
@@ -285,13 +286,22 @@ def test_iter_transitions(data):
     window = data.draw(windows(axis, optional=True))
     start, end = resolve(*window)
     compact = data.draw(st.booleans())
+    include = {
+        "include_start": data.draw(st.booleans()),
+        "include_end": data.draw(st.booleans()),
+    }
     if is_backwards(lambda: list(ts.iter_transitions(*window)), start, end):
         return
     result = [
         (real(t), v0, v1)
-        for t, v0, v1 in ts.iter_transitions(*window, compact=compact)
+        for t, v0, v1 in ts.iter_transitions(
+            *window, compact=compact, **include
+        )
     ]
-    expected = model.transitions(start, end, compact)
+    expected = model.transitions(start, end, compact, **include)
+    if not compact:
+        # every measurement, as n_points counts them
+        assert len(result) == ts.n_points(*window, **include)
     assert len(result) == len(expected)
     for (t, *values), (t_, *values_) in zip(result, expected, strict=True):
         assert t == t_
@@ -311,11 +321,15 @@ def test_edges(data, name, compare):
     ts, model = data.draw(pairs(axis, any_values()))
     window = data.draw(windows(axis, optional=True))
     start, end = resolve(*window)
-    edges = getattr(ts, name)
+    include = {
+        "include_start": data.draw(st.booleans()),
+        "include_end": data.draw(st.booleans()),
+    }
+    edges = functools.partial(getattr(ts, name), **include)
     if is_backwards(lambda: list(edges(*window)), start, end):
         return
     expected = []
-    for t, v0, v1 in model.transitions(start, end):
+    for t, v0, v1 in model.transitions(start, end, **include):
         if UNKNOWN in (v0, v1):
             continue
         try:
@@ -445,17 +459,20 @@ def test_all_and_any(data):
     window = data.draw(windows(axis, optional=True))
     mask, mask_model = data.draw(optional_masks(axis))
     unknown = data.draw(st.sampled_from(UNKNOWN_OPTIONS))
+    include_end = data.draw(st.booleans())
     start, end = resolve(*window)
     for name in ("all", "any"):
 
         def calculate(name=name):
-            return getattr(ts, name)(*window, unknown=unknown, mask=mask)
+            return getattr(ts, name)(
+                *window, unknown=unknown, mask=mask, include_end=include_end
+            )
 
         if is_backwards(calculate, start, end):
             return
         expected = expected_or_refused(
             lambda name=name: getattr(model, name)(
-                start, end, unknown, mask=mask_model
+                start, end, unknown, mask=mask_model, include_end=include_end
             )
         )
         if not is_refused(expected, calculate):
@@ -472,6 +489,7 @@ def test_equals_with_a_mask(data):
     b, b_model = data.draw(pairs(axis, st.sampled_from([0, 1, UNKNOWN])))
     window = data.draw(windows(axis, optional=True))
     mask, mask_model = data.draw(optional_masks(axis))
+    include_end = data.draw(st.booleans())
     start, end = resolve(*window)
 
     def value(model, time):
@@ -485,17 +503,20 @@ def test_equals_with_a_mask(data):
                 for t in m.times()
                 if (s0 is None or t > s0) and (s1 is None or t < s1)
             }
+            if include_end and s1 is not None:
+                times.add(s1)
             if not all(
                 same(value(a_model, t), value(b_model, t)) for t in times
             ):
                 return False
         return True
 
+    options = {"mask": mask, "include_end": include_end}
     result = expected_or_refused(expected)
-    if is_refused(result, lambda: a.equals(b, *window, mask=mask)):
+    if is_refused(result, lambda: a.equals(b, *window, **options)):
         return
-    assert a.equals(b, *window, mask=mask) is result
-    assert b.equals(a, *window, mask=mask) is result
+    assert a.equals(b, *window, **options) is result
+    assert b.equals(a, *window, **options) is result
 
 
 @given(st.data())
@@ -672,6 +693,22 @@ def test_sample(data):
     interpolate = "linear" if linear else "previous"
     result = ts.sample(argument, *window, mask=mask, interpolate=interpolate)
     assert [real(t) for t, _ in result] == times
+    # leaving out the sample at exactly start or end, and no other
+    for include_start, include_end in [(False, True), (True, False)]:
+        fewer = ts.sample(
+            argument,
+            *window,
+            mask=mask,
+            interpolate=interpolate,
+            include_start=include_start,
+            include_end=include_end,
+        )
+        assert [(real(t), v) for t, v in fewer] == [
+            (real(t), v)
+            for t, v in result
+            if (include_start or real(t) != start)
+            and (include_end or real(t) != end)
+        ]
     scale = largest([ts.default, *ts._d.values()])
     for t, (_, value) in zip(times, result, strict=True):
         expected = model.linear_at(t) if linear else model.at(t)
@@ -797,6 +834,21 @@ def test_moving_average(data):
     scale = largest([ts.default, *ts._d.values()])
     for (_, value), mean in zip(result, expected, strict=True):
         assert close(value, mean, scale)
+    # leaving out the result at exactly start or end, and no other
+    without_ends = ts.moving_average(
+        argument,
+        None if size is None else width,
+        start,
+        end,
+        placement=placement,
+        interpolate="linear" if linear else "previous",
+        unknown=unknown,
+        include_start=False,
+        include_end=False,
+    )
+    assert [real(t) for t, _ in without_ends] == [
+        real(t) for t, _ in result if real(t) not in (real_start, real_end)
+    ]
 
 
 def test_moving_average_of_large_floats():

@@ -281,6 +281,10 @@ Periods and slices
   for each measurement in ``[start, end)``, where ``previous`` is the value
   before it (the default, for the first). It leaves out measurements that
   repeat the value before them, unless ``compact=False``.
+  ``include_start=False`` leaves out a measurement at exactly ``start``,
+  and ``include_end=True`` adds one at exactly ``end``; ``previous`` is
+  still the value just before it. With ``compact=False`` and the same
+  options, there are as many as ``n_points`` counts.
 * ``rising_edges(start, end)`` and ``falling_edges(start, end)`` are the
   transitions in which ``previous < value`` (or ``>``). A transition to or
   from ``UNKNOWN`` isn't known to go either way, so it isn't an edge, and
@@ -291,6 +295,17 @@ Periods and slices
   cut.
 * ``del ts[a:b]`` and ``remove_points_from_interval(a, b)`` remove the
   measurements in ``[a, b)``; ``None`` means unbounded.
+  ``remove_points_from_interval`` takes ``include_start`` and
+  ``include_end`` for the ends.
+* ``all``, ``any`` and ``equals`` take ``include_end=True`` to also count
+  the value at the instant ``end``, and at the end of each stretch of a
+  mask, as ``n_points`` does; an ``end`` that is the end of time adds
+  nothing. They have no ``include_start``: the value at ``start`` is the
+  value right after it, so it never changes the answer.
+* ``sample`` and ``moving_average`` take ``include_start`` and
+  ``include_end`` (both ``True`` by default) to leave out the result at
+  exactly ``start`` or ``end`` without moving the others, so that a call
+  from ``end`` doesn't repeat it.
 
 Histogram
 ---------
@@ -359,8 +374,9 @@ Events
 ------
 
 An ``EventSeries`` stays sorted whatever is done to it. ``events_between``
-counts events in the closed interval ``[start, end]``, and is 0 if
-``start > end``. ``count_active`` is the number of events opened so far
+counts events in the closed interval ``[start, end]``, all of the events
+at the same time, and is 0 if ``start > end``; ``include_start=False`` and
+``include_end=False`` leave out the ends. ``count_active`` is the number of events opened so far
 minus the number closed so far, 0 before the first.
 
 Infinity

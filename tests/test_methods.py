@@ -533,3 +533,56 @@ def test_mask_on_all_any_equals_and_unknown_intervals():
         alarm.equals(
             off, 0, 10, mask=traces.TimeSeries({0: True, 5: traces.UNKNOWN})
         )
+
+
+def test_include_start_and_end():
+    switch = traces.TimeSeries({0: False, 5: True, 10: False})
+    assert switch.n_points(5, 10) == 1
+    assert switch.n_points(5, 10, include_start=False) == 0
+    assert switch.n_points(5, 10, include_end=True) == 2
+    off = traces.TimeSeries({0: False})
+    assert switch.any(0, 5) is False
+    assert switch.any(0, 5, include_end=True) is True
+    assert switch.all(5, 10) is True
+    assert switch.all(5, 10, include_end=True) is False
+    assert switch.equals(off, 0, 5) is True
+    assert switch.equals(off, 0, 5, include_end=True) is False
+    # the end of time adds nothing
+    assert switch.all(5, include_end=True) is False
+    assert list(switch.rising_edges(5, 10, include_start=False)) == []
+    assert list(switch.falling_edges(5, 10, include_end=True)) == [
+        (10, True, False)
+    ]
+    assert switch.sample(5, 0, 10, include_end=False) == [(0, False), (5, True)]
+    assert switch.sample(5, 0, 10, include_start=False) == [
+        (5, True),
+        (10, False),
+    ]
+
+
+def test_include_end_with_unknown_at_the_end():
+    ts = traces.TimeSeries({0: True, 5: traces.UNKNOWN})
+    assert ts.all(0, 5) is True
+    with pytest.raises(ValueError, match="include_end"):
+        ts.all(0, 5, include_end=True)
+    assert ts.all(0, 5, include_end=True, unknown="exclude") is True
+    assert ts.all(0, 5, include_end=True, unknown="propagate") is traces.UNKNOWN
+
+
+def test_remove_points_from_interval_with_ends():
+    ts = traces.TimeSeries({0: 0, 5: 5, 10: 10})
+    ts.remove_points_from_interval(0, 10, include_start=False)
+    assert list(ts) == [(0, 0), (10, 10)]
+    ts = traces.TimeSeries({0: 0, 5: 5, 10: 10})
+    ts.remove_points_from_interval(5, 10, include_end=True)
+    assert list(ts) == [(0, 0)]
+
+
+def test_events_between_with_ends():
+    events = traces.EventSeries([1, 1, 4, 5, 5])
+    assert events.events_between(1, 5) == 5
+    assert events.events_between(1, 5, include_start=False) == 3
+    assert events.events_between(1, 5, include_end=False) == 3
+    assert (
+        events.events_between(1, 5, include_start=False, include_end=False) == 1
+    )
