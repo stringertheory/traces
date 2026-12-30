@@ -506,5 +506,7 @@ unreleased work in pull request #298:
   argument (`"6 hours"`) or a list of their edges. Counts that don't
   divide the next larger unit evenly raise.
 - `bin` gives the distribution in each bin, without `transform`.
+- `moving_average` has no `pandas` option; it returns a list, like
+  `sample`.
 - `rebin` and `bin(smaller=...)` are removed: `bin` takes one pass over
   the data, so adding up smaller bins doesn't save much.

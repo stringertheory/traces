@@ -717,7 +717,6 @@ def test_moving_average(data):
     if placement == "center" and axis.name in DATETIME64_AXES:
         # half a nanosecond is rounded
         assume(pd.Timedelta(width).value % 2 == 0)
-    pandas = data.draw(st.booleans())
     unknown = data.draw(st.sampled_from(UNKNOWN_OPTIONS))
 
     def calculate():
@@ -727,7 +726,6 @@ def test_moving_average(data):
             start,
             end,
             placement=placement,
-            pandas=pandas,
             unknown=unknown,
         )
 
@@ -758,9 +756,6 @@ def test_moving_average(data):
     if is_refused(expected, calculate):
         return
     result = calculate()
-    if pandas:
-        assert [real(t) for t in result.index] == times
-        result = list(zip(times, result.tolist(), strict=True))
     assert [real(t) for t, _ in result] == times
     scale = largest([ts.default, *ts._d.values()])
     for (_, value), mean in zip(result, expected, strict=True):

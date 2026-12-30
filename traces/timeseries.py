@@ -1639,13 +1639,12 @@ class TimeSeries:
         start=None,
         end=None,
         placement="center",
-        pandas=False,
         unknown="raise",
     ):
         """Averaging over regular intervals.
 
         The result is a list of (time, mean) pairs, at the same times as
-        `sample`. Each is the mean over a window that is in the middle of
+        `sample`; `pandas.Series(dict(result))` makes it a pandas Series. Each is the mean over a window that is in the middle of
         the window ("center"), at the start ("left") or at the end
         ("right"), depending on `placement`.
 
@@ -1697,19 +1696,6 @@ class TimeSeries:
             if isinstance(mean, Fraction):
                 mean = float(mean)
             result.append((utils.to_zone(current_time, zone), mean))
-
-        # convert to pandas Series if pandas=True
-        if pandas:
-            try:
-                import pandas as pd
-            except ImportError as error:
-                msg = "can't have pandas=True if pandas is not installed"
-                raise ImportError(msg) from error
-
-            result = pd.Series(
-                [v for t, v in result],
-                index=[t for t, v in result],
-            )
 
         return result
 

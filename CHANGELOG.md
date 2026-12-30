@@ -64,6 +64,9 @@ reasons are in `docs/principles.md`.
   edges. A count has to divide the next larger unit evenly, like 15 minutes or 6
   hours; others, like 2 days or 5 months, raise. They gave bins that depended
   on where they started.
+- `moving_average(pandas=True)` is removed, so that `sample`, `moving_average`
+  and `bin` all return plain Python results. Use
+  `pd.Series(dict(ts.moving_average(...)))`.
 - `bin(transform=...)` is removed: `bin` gives the distribution in each bin,
   and the mean or another statistic comes from it, like
   `{start: h.mean() for start, h in bins.items()}`. For the number of

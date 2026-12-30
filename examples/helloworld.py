@@ -2,6 +2,8 @@ import glob
 import sys
 from datetime import datetime, timedelta
 
+import pandas as pd
+
 import traces
 from traces.utils import datetime_range
 
@@ -62,5 +64,5 @@ for t in datetime_range(datetime(2016, 1, 1), datetime(2016, 2, 1), "days"):
 # statsmodels/pandas to forecast electricity usage "Modeling Time
 # Series" http://tomaugspurger.github.io/modern-7-timeseries.html, in
 # the Jupyter notebook it's `In [17]`.
-regular = total_watts.moving_average(300, **january, pandas=True)
+regular = pd.Series(dict(total_watts.moving_average(300, **january)))
 print(regular)

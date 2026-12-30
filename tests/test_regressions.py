@@ -159,16 +159,6 @@ def test_wrong_arguments():
     "method, arguments",
     [
         ("sample_interval", {"sampling_period": 1, "start": 0, "end": 5}),
-        (
-            "moving_average",
-            {
-                "sampling_period": 1,
-                "start": 0,
-                "end": 5,
-                "pandas": True,
-                "unknown": "exclude",
-            },
-        ),
         ("plot", {}),
     ],
 )
