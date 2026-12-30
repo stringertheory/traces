@@ -228,9 +228,7 @@ The reductions:
   months and years start at midnight in the time zone, or at the first time
   after it if the clocks skipped midnight. Clock times that were skipped
   have no bin. With a ``ZoneInfo``, the hour that is repeated is counted in
-  the bin that has the last clock time before the clocks go back. Bins with
-  ``smaller=`` are the same bins, added up from a finer binning; that's not
-  possible for means.
+  the bin that has the last clock time before the clocks go back.
 * ``distribution_by_hour_of_day`` raises ``ValueError`` for dates.
 * ``datetime_floor`` returns the latest unit boundary that is not after
   its argument and keeps its time zone. A ``n_units`` below 1 raises

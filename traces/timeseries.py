@@ -5,7 +5,6 @@ http://en.wikipedia.org/wiki/Unevenly_spaced_time_series
 
 """
 
-import bisect
 import csv
 import datetime
 import decimal
@@ -244,25 +243,6 @@ def _half(window, start):
             return int(half)
         return half
     return window / 2
-
-
-def _add_up_bins(smaller, unit, n_units):
-    """Bins of `n_units` of `unit`, from the results for smaller bins."""
-    small_starts = sorted(smaller)
-    edges = utils.bin_edges(
-        utils.floor_same_type(small_starts[0], unit, n_units),
-        small_starts[-1],
-        unit,
-        n_units,
-    )
-    result = SortedDict()
-    for small_start in small_starts:
-        start = edges[bisect.bisect_right(edges, small_start) - 1]
-        if start in result:
-            result[start] += smaller[small_start]
-        else:
-            result[start] = smaller[small_start]
-    return result
 
 
 def _as_numpy_duration(value, time):
@@ -1667,7 +1647,6 @@ class TimeSeries:
         start=None,
         end=None,
         mask=None,
-        smaller=None,
         transform="distribution",
         unknown="raise",
     ):
@@ -1693,11 +1672,6 @@ class TimeSeries:
                 the mask is truthy. Without `start` or `end`, the bins go
                 from where the mask first counts to where it last does.
 
-            smaller (optional): Result of an earlier call with smaller
-                bins. Add up those instead of starting from the data.
-                Then `start`, `end` and `mask` are the ones that were
-                used for the smaller bins.
-
             transform (str): Name of the method to use for each bin:
                 "distribution" (default), "n_points" or "mean".
 
@@ -1709,13 +1683,6 @@ class TimeSeries:
             A :obj:`SortedDict` from the start of each bin to its result.
 
         """
-        # use smaller if available
-        if smaller:
-            if transform == "mean":
-                msg = "can't add up the means of smaller bins"
-                raise ValueError(msg)
-            return _add_up_bins(smaller, unit, n_units)
-
         if mask is not None and (start is None or end is None):
             # the bins go from where the mask first counts to where it last
             # does, which is finite or there's no answer

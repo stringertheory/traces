@@ -502,4 +502,5 @@ unreleased work in pull request #298:
   `falling_edges` are new.
 - `a == b` counts `NaN` as the same as `NaN`.
 - `None`, complex numbers and sets can't be times.
-- `rebin` is removed; `bin(smaller=...)` still works.
+- `rebin` and `bin(smaller=...)` are removed: `bin` takes one pass over
+  the data, so adding up smaller bins doesn't save much.

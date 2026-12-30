@@ -1052,59 +1052,6 @@ def test_bin_of_no_time(data):
     assert list(ts.bin("days", start=time, end=time)) == []
 
 
-# every (smaller unit, larger unit) where each larger bin is made of whole
-# smaller ones
-NESTED = [
-    (small, large)
-    for i, large in enumerate(UNITS)
-    for small in UNITS[i:]
-    if (small, large) not in [("weeks", "months"), ("weeks", "years")]
-]
-
-
-@given(st.data())
-def test_bin_from_smaller_bins(data):
-    """Bins added up from smaller ones are the same as direct ones."""
-    axis = data.draw(axes(BIN_AXES))
-    transform = data.draw(st.sampled_from(["distribution", "n_points"]))
-    ts, model = data.draw(pairs(axis, numbers()))
-    window = data.draw(windows(axis))
-    # equal by the clock counts as no time at all
-    assume(window[0] != window[1])
-    start, end = window
-    units = [
-        (small, large)
-        for small, large in NESTED
-        if exact(real(end) - real(start)) / SECONDS[small] < 50
-        and (axis.name != "date" or small in UNITS[:4])
-    ]
-    small, large = data.draw(st.sampled_from(units))
-    n_units = data.draw(st.integers(1, 8))
-    smaller = ts.bin(small, 1, *window, transform=transform)
-    before = [(t, v) for t, v in smaller.items()]  # noqa: C416
-    check_bins(
-        axis,
-        lambda: ts.bin(large, n_units, smaller=smaller, transform=transform),
-        model,
-        window,
-        None,
-        (large, n_units),
-        transform,
-        "raise",
-    )
-    assert smaller.items() == before
-
-
-def test_bin_mean_from_smaller_bins():
-    """Means can't be added up."""
-    hour = timedelta(hours=1)
-    start = datetime.datetime(2020, 1, 1)
-    ts = TimeSeries({start: 1, start + 12 * hour: 3, start + 24 * hour: 0})
-    smaller = ts.bin("hours", transform="mean", **ts.measured_span())
-    with pytest.raises(ValueError):
-        ts.bin("days", smaller=smaller, transform="mean")
-
-
 # -- hour of the day and day of the week ------------------------------------
 
 

@@ -134,20 +134,17 @@ def test_quantile_of_normalized_counts(n):
     assert distribution.normalized().median(alpha=0) == expected
 
 
-@pytest.mark.parametrize("unit", ["hours", "days"])
-def test_bins_from_smaller_bins_after_a_skipped_midnight(unit):
+def test_bins_after_a_skipped_midnight():
+    """The day the clocks skip midnight starts at 1am."""
     zone = ZoneInfo("America/Sao_Paulo")
     start = D(2018, 11, 4, 12, tzinfo=zone)
     end = D(2018, 11, 6, 12, tzinfo=zone)
     ts = TimeSeries(default=1)
-    smaller = ts.bin(unit, start=start, end=end)
-    added_up = ts.bin("days", smaller=smaller)
-    assert list(added_up) == [
+    assert list(ts.bin("days", start=start, end=end)) == [
         D(2018, 11, 4, 1, tzinfo=zone),
         D(2018, 11, 5, tzinfo=zone),
         D(2018, 11, 6, tzinfo=zone),
     ]
-    assert added_up == ts.bin("days", start=start, end=end)
 
 
 def test_wrong_arguments():
