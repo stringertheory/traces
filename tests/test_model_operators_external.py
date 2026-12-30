@@ -404,6 +404,25 @@ def test_unary_with_other_default(data):
         )
 
 
+@given(st.data(), st.booleans())
+def test_map(data, compact):
+    """`map` applies a function to each value and the default, and UNKNOWN
+    stays UNKNOWN without calling it. An error for any value is an error.
+    """
+    axis = data.draw(ANY_AXIS)
+    a, model = data.draw(pairs(axis, ANY_VALUE))
+    function = data.draw(
+        st.sampled_from([str, bool, repr, lambda v: v * 2, lambda v: -v])
+    )
+    assert_operation(
+        lambda: a.map(function, compact=compact),
+        unless_unknown(function),
+        [model],
+        axis,
+        compact=compact,
+    )
+
+
 # -- operation, to_bool and threshold ---------------------------------------
 
 

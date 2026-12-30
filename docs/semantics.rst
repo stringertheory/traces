@@ -114,8 +114,8 @@ operand has one.
 * This holds for ``+ - * / // % **``, ``& | ^``, unary ``- + abs ~``, the
   comparisons ``< <= > >=``, and the methods ``sum``, ``difference``,
   ``multiply``, ``logical_and``, ``logical_or``, ``logical_xor``,
-  ``to_bool``, ``threshold``, ``lt``, ``le``, ``gt``, ``ge``, ``eq``, ``ne``
-  and ``operation``.
+  ``to_bool``, ``threshold``, ``lt``, ``le``, ``gt``, ``ge``, ``eq``, ``ne``,
+  ``map`` and ``operation``.
 * ``==`` and ``!=`` are the exception: they compare the record (see above).
   The time-by-time versions are ``a.eq(b)`` and ``a.ne(b)``, which also take
   a ``tolerance``.

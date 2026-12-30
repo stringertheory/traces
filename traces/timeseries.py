@@ -2519,6 +2519,27 @@ class TimeSeries:
         one = _carry_unknown(function)
         return self._operation(None, lambda x, _: one(x), compact=compact)
 
+    def map(self, function, compact=False):
+        """A new TimeSeries whose value at each time is `function` of the
+        value at that time, the default included. The times stay the
+        same.
+
+            >>> ts = TimeSeries({0: 2.4, 5: UNKNOWN, 8: -1.6}, default=0.5)
+            >>> ts.map(round)
+            TimeSeries({0: 2, 5: UNKNOWN, 8: -2}, default=0)
+
+        Where the value is UNKNOWN, the result is UNKNOWN and `function`
+        isn't called (to change UNKNOWN to a value, use `replace`). If
+        `function` raises an error, so does this.
+
+        Args:
+
+            compact (bool): If True, leave out measurements that only
+                repeat the value before them.
+
+        """
+        return self._unary(function, compact=compact)
+
     def to_bool(self, invert=False, default=NotGiven, compact=False):
         """The truth value of the value at each time, or the opposite if
         `invert`. UNKNOWN stays UNKNOWN.

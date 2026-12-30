@@ -84,6 +84,8 @@ reasons are in `docs/principles.md`.
 - `ts.eq`, `ne`, `lt`, `le`, `gt` and `ge`, the time-by-time comparisons, where
   `eq` and `ne` take a `tolerance`. `ts.equals` takes a `tolerance` too.
 - `ts.shift(delta)` moves the measurements; operators never change times.
+- `ts.map(function)` applies a function to the value at each time, the default
+  included (#170).
 - `ts.iter_transitions(start, end)` yields `(time, previous value, value)` for
   each change, and `rising_edges` and `falling_edges` the ones where the value
   goes up or down.

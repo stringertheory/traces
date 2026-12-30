@@ -207,6 +207,7 @@ COVERED = {
     "timeseries.TimeSeries.iterintervals": "editing::test_iterintervals",
     "timeseries.TimeSeries.iterperiods": "time::test_iterperiods",
     "timeseries.TimeSeries.iter_transitions": "time::test_iter_transitions",
+    "timeseries.TimeSeries.map": "operators::test_map",
     "timeseries.TimeSeries.rising_edges": "time::test_edges",
     "timeseries.TimeSeries.falling_edges": "time::test_edges",
     "timeseries.TimeSeries.last_item": "editing::test_items_by_index",

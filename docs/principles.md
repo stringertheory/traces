@@ -50,7 +50,7 @@ Every kind of operation falls into one of these groups:
 | ------------------------------------------ | -------------------------------------------------------------------------- | ----------------------------------------- | --------------------------------------- |
 | Questions about the record                 | `len`, `is_empty`, `t in ts`, `iter`, `==`, `repr`, `to_json`, `first_key` | record                                    | a plain value                           |
 | Lookup                                     | `ts[t]`, `get`                                                             | function                                  | one value                               |
-| Time by time, one series                   | `-ts`, `abs`, `~`, `to_bool`, `ts > 3`                                     | function                                  | a TimeSeries                            |
+| Time by time, one series                   | `-ts`, `abs`, `~`, `to_bool`, `map`, `ts > 3`                              | function                                  | a TimeSeries                            |
 | Time by time, several series or a constant | `a + b`, `a & b`, `a.eq(b)`, `operation`, `merge`                          | function                                  | a TimeSeries                            |
 | Reductions over a time range               | `mean`, `distribution`, `all`, `any`, `equals`                             | function                                  | one value                               |
 | New times                                  | `slice`, `sample`, `moving_average`, `bin`                                 | function                                  | a TimeSeries, at times the call chooses |
@@ -498,7 +498,7 @@ unreleased work in pull request #298:
 - `t in ts` checks for a measurement at time `t`.
 - `< <= > >=` work time by time, and `eq`, `ne`, `lt`, `le`, `gt`, `ge`,
   `all`, `any`, `is_known`, `unknown_intervals`, `measured_span`,
-  `shift`, `replace`, `iter_transitions`, `rising_edges` and
+  `shift`, `replace`, `map`, `iter_transitions`, `rising_edges` and
   `falling_edges` are new.
 - `a == b` counts `NaN` as the same as `NaN`.
 - `None`, complex numbers and sets can't be times.
