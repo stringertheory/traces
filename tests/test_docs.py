@@ -18,7 +18,8 @@ def test_quickstart():
         end=datetime(2042, 2, 1, 13, 0, 0),  # 1:00pm
     )
 
-    assert distribution[1] == 0.16440476190476191
+    assert distribution[1] == 4143
+    assert distribution.normalized()[1] == 0.16440476190476191
 
 
 def test_reference():

@@ -20,13 +20,12 @@ def test_distribution():
     distribution = a.distribution(
         start=start,
         end=end,
-        normalized=False,
     )
     assert distribution[0] == 24 * 60 * 60 * 2  # two days
     assert distribution[1] == 24 * 60 * 60 * 2
 
     # normalized
-    distribution = a.distribution(start=start, end=end)
+    distribution = a.distribution(start=start, end=end).normalized()
     assert distribution[0] == 0.5
     assert distribution[1] == 0.5
 
@@ -41,8 +40,8 @@ def test_default_values():
 
     start = datetime.datetime(2015, 3, 1)
     end = datetime.datetime(2015, 3, 4)
-    measured = a.distribution(**a.measured_span())
-    distribution = a.distribution(start=start, end=end)
+    measured = a.distribution(**a.measured_span()).normalized()
+    distribution = a.distribution(start=start, end=end).normalized()
     assert measured == distribution
     assert distribution[0] == 1.0 / 3
     assert distribution[1] == 2.0 / 3
@@ -67,7 +66,6 @@ def test_mask():
     distribution = a.distribution(
         start=start,
         end=end,
-        normalized=False,
         mask=mask,
     )
     assert distribution[0] == 24 * 60 * 60  # one day
@@ -78,7 +76,7 @@ def test_mask():
         start=start,
         end=end,
         mask=mask,
-    )
+    ).normalized()
     assert distribution[0] == 0.5
     assert distribution[1] == 0.5
 
@@ -93,6 +91,9 @@ def test_integer_times():
 
     distribution = a.distribution(start=0, end=6)
 
+    assert distribution[0] == 4
+    assert distribution[1] == 2
+    distribution = distribution.normalized()
     assert distribution[0] == 2.0 / 3
     assert distribution[1] == 1.0 / 3
 
@@ -124,7 +125,7 @@ def test_distribution_empty():
         with pytest.raises(ValueError, match="UNKNOWN"):
             ts.distribution(**arguments)
         histogram = ts.distribution(**arguments, unknown="propagate")
-        assert histogram == Histogram.from_dict({UNKNOWN: 1.0})
+        assert histogram.normalized() == Histogram.from_dict({UNKNOWN: 1.0})
         assert histogram.mean() is UNKNOWN
 
     ts = TimeSeries(default=0)
@@ -133,10 +134,10 @@ def test_distribution_empty():
 
     # start and end or mask given, is fine
     distribution = ts.distribution(0, 10)
-    assert distribution[0] == 1.0
+    assert distribution[0] == 10
 
     distribution = ts.distribution(mask=mask)
-    assert distribution[0] == 1.0
+    assert distribution[0] == 2
 
     # a mask that is never truthy counts no time, so nothing is known
     mask = TimeSeries(default=0)
@@ -156,8 +157,8 @@ def test_none_handling():
     ts[3] = (2, 0)
 
     distribution = ts.distribution(**ts.measured_span())
-    assert distribution[(0, 1)] == 0.5
-    assert distribution[(None, 0)] == 0.5
+    assert distribution[(0, 1)] == 1
+    assert distribution[(None, 0)] == 1
 
 
 def test_timestamp_range():

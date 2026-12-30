@@ -129,7 +129,7 @@ def test_merge_accepts_a_generator():
 def test_quantile_of_normalized_counts(n):
     ts = TimeSeries({i: i for i in range(n + 1)})
     expected = (n - 1) / 2
-    distribution = ts.distribution(0, n, normalized=False)
+    distribution = ts.distribution(0, n)
     assert distribution.median(alpha=0) == expected
     assert distribution.normalized().median(alpha=0) == expected
 

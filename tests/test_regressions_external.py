@@ -141,7 +141,7 @@ def test_bins_across_a_clock_change(kind):
         *(local(2020, 11, d) for d in (1, 2, 3)),
     ]
     total = sum(h.total() for h in days.values())
-    assert total == ts.distribution(**span, normalized=False).total()
+    assert total == ts.distribution(**span).total()
     assert sum(h.total() for h in ts.bin("hours", **span).values()) == total
 
     ts = TimeSeries({local(2020, 1, 1): 1, local(2020, 5, 1): 0})

@@ -62,14 +62,18 @@ of the measurement times.
 0
 ```
 
-The `distribution` function gives you the fraction of time that the
-`TimeSeries` is in each state.
+The `distribution` function gives you how long the `TimeSeries` is in
+each state, in seconds, and `normalized()` turns that into the fraction
+of the time.
 
 ```pycon
->>> time_series.distribution(
+>>> distribution = time_series.distribution(
 >>>   start=datetime(2042, 2, 1,  6,  0,  0), # 6:00am
 >>>   end=datetime(2042, 2, 1,  13,  0,  0)   # 1:00pm
 >>> )
+>>> distribution
+Histogram({0: 21057.0, 1: 4143.0})
+>>> distribution.normalized()
 Histogram({0: 0.8355952380952381, 1: 0.16440476190476191})
 ```
 

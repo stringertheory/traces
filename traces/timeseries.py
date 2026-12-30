@@ -1787,7 +1787,6 @@ class TimeSeries:
                 utils.real_time(bin_start),
                 utils.real_time(bin_end),
                 mask=mask,
-                normalized=False,
                 unknown=unknown,
             )
             for bin_start, bin_end in utils.pairwise(edges)
@@ -1839,13 +1838,17 @@ class TimeSeries:
         self,
         start=None,
         end=None,
-        normalized=True,
         mask=None,
         interpolate="previous",
         unknown="raise",
     ):
-        """Calculate the distribution of values over the given time range from
-        `start` to `end`.
+        """How long the value was each value, from `start` to `end`.
+
+            >>> ts = TimeSeries({0: "off", 3: "on"})
+            >>> ts.distribution(0, 10)
+            Histogram({'off': 3, 'on': 7})
+            >>> ts.distribution(0, 10).normalized()
+            Histogram({'off': 0.3, 'on': 0.7})
 
         Args:
 
@@ -1853,10 +1856,6 @@ class TimeSeries:
                 It has to be finite, unless a mask is truthy for only a
                 finite time. For the time from the first to the last
                 measurement, use `ts.distribution(**ts.measured_span())`.
-
-            normalized (bool): If True, distribution will sum to
-                one. If False and the time values of the TimeSeries
-                are datetimes, the units will be seconds.
 
             mask (:obj:`TimeSeries`, optional): Only count the time at
                 which the mask is truthy.
@@ -1876,7 +1875,10 @@ class TimeSeries:
 
         Returns:
 
-            :obj:`Histogram` with the results.
+            :obj:`Histogram` of the duration at each value: seconds for
+            datetimes and dates, and the same units as the times for
+            numbers. `.normalized()` gives the fraction of the time
+            instead.
 
         """
         return self._distribution(
@@ -1884,7 +1886,6 @@ class TimeSeries:
             "ts.distribution({})",
             start,
             end,
-            normalized=normalized,
             mask=mask,
             interpolate=interpolate,
             unknown=unknown,
@@ -1896,7 +1897,6 @@ class TimeSeries:
         call,
         start,
         end,
-        normalized=True,
         mask=None,
         interpolate="previous",
         unknown="raise",
@@ -1910,16 +1910,10 @@ class TimeSeries:
             unknown=unknown,
             interpolate=interpolate,
         )
-        counter = histogram.Histogram._of_weights(
+        return histogram.Histogram._of_weights(
             (value, utils.duration_to_number(_minus(t1, t0), units="seconds"))
             for t0, t1, value in periods
         )
-
-        # divide by total duration if result needs to be normalized
-        if normalized:
-            return counter.normalized()
-        else:
-            return counter
 
     def all(self, start=None, end=None, unknown="raise"):
         """Whether the value is truthy at all times from `start` to `end`.
@@ -2940,7 +2934,8 @@ class TimeSeries:
         self, first=0, last=23, start=None, end=None, unknown="raise"
     ):
         """List of (hour, distribution) for each hour of the day from
-        `first` to `last`, of the time from `start` to `end` in that hour.
+        `first` to `last`, of the time from `start` to `end` in that hour:
+        the duration at each value, as for `distribution`.
         `start` and `end` are needed: for the time from the first to the
         last measurement, use `**ts.measured_span()`.
 
@@ -2964,7 +2959,7 @@ class TimeSeries:
     ):
         """List of (day, distribution) for each day of the week from
         `first` to `last` (0 is Monday), of the time from `start` to `end`
-        on that day. `start` and `end` are needed: for the time from the
+        on that day: the duration at each value, as for `distribution`. `start` and `end` are needed: for the time from the
         first to the last measurement, use `**ts.measured_span()`.
 
         """

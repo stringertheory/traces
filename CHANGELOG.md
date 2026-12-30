@@ -67,6 +67,12 @@ reasons are in `docs/principles.md`.
 - `moving_average(pandas=True)` is removed, so that `sample`, `moving_average`
   and `bin` all return plain Python results. Use
   `pd.Series(dict(ts.moving_average(...)))`.
+- `distribution`, `bin` and `distribution_by_hour_of_day`/`_day_of_week` always
+  give the time at each value: seconds for datetimes and dates, and the units of
+  the times for numbers. `normalized=` is removed; use `.normalized()` for the
+  fraction of the time. Statistics like `mean`, `median` and `quantile` are the
+  same either way, but code that reads the counts, like `h["on"]`, now gets
+  seconds instead of a fraction.
 - `merge(unknown=...)` without an `operation` raises `TypeError`: `unknown` is
   only for the operation. It used to have no effect.
 - `threshold` is removed: `ts.threshold(v)` is `ts > v` or `ts.gt(v)`, and

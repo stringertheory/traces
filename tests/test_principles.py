@@ -257,7 +257,7 @@ def test_6_reductions_over_unknown_time():
     assert ts.mean(0, 20, unknown="exclude") == pytest.approx(29 / 17)
     assert ts.mean(0, 20, unknown="propagate") is UNKNOWN
     assert ts.mean(5, 8, unknown="exclude") is UNKNOWN
-    assert ts.distribution(0, 10, unknown="propagate")[UNKNOWN] == 0.3
+    assert ts.distribution(0, 10, unknown="propagate")[UNKNOWN] == 3
     assert ts.unknown_intervals() == [(-float("inf"), 0), (5, 8)]
     assert ts.unknown_intervals(0, 10) == [(5, 8)]
     assert ts.is_known() == TimeSeries(
@@ -372,7 +372,7 @@ def test_durations_are_real_time(day, hours):
     next_day = day + timedelta(days=1)
     ts = TimeSeries({day: 0, day + 12 * HOUR: 1, next_day: 0})
     span = ts.measured_span()
-    assert ts.distribution(**span, normalized=False).total() == hours * 3600
+    assert ts.distribution(**span).total() == hours * 3600
     assert ts.mean(**span) == 12 / hours
     in_utc = TimeSeries({t.astimezone(timezone.utc): v for t, v in ts})
     utc_span = in_utc.measured_span()

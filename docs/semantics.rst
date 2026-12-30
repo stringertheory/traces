@@ -187,7 +187,9 @@ A reduction answers a question about a stretch of time: ``mean``,
 The reductions:
 
 * ``distribution`` gives the time spent at each value (seconds for
-  datetimes), or the fraction of the time if ``normalized``. With
+  datetimes and dates, and the units of the times for numbers), and so do
+  ``bin`` and ``distribution_by_*``; ``.normalized()`` gives the fraction
+  of the time. With
   ``unknown="propagate"``, time at ``UNKNOWN`` is counted under the key
   ``UNKNOWN``. With ``interpolate="linear"`` each period counts at its
   average value.

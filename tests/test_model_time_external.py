@@ -390,20 +390,18 @@ def test_distribution(data):
     unknown = data.draw(st.sampled_from(UNKNOWN_OPTIONS))
     start, end = resolve(*window)
 
-    def calculate(normalized):
-        return ts.distribution(
-            *window, normalized=normalized, mask=mask, unknown=unknown
-        )
+    def calculate():
+        return ts.distribution(*window, mask=mask, unknown=unknown)
 
-    if is_backwards(lambda: calculate(False), start, end):
+    if is_backwards(calculate, start, end):
         return
     expected = expected_or_refused(
         lambda: model.distribution(start, end, mask_model, unknown=unknown)
     )
-    if is_refused(expected, lambda: calculate(False)):
+    if is_refused(expected, calculate):
         return
-    assert same_histogram(calculate(False), expected)
-    assert same_histogram(calculate(True), expected, normalized=True)
+    assert same_histogram(calculate(), expected)
+    assert same_histogram(calculate().normalized(), expected, normalized=True)
 
 
 @given(st.data())
@@ -438,7 +436,6 @@ def test_mean(data):
     if linear:
         distribution = ts.distribution(
             *window,
-            normalized=False,
             mask=mask,
             interpolate="linear",
             unknown=unknown,
@@ -515,7 +512,7 @@ def test_numpy_values(data):
     scale = largest([ts.default, *ts._d.values()])
     expected = model.mean(real(start), real(end))
     assert close(ts.mean(start, end), expected, scale)
-    distribution = ts.distribution(start, end, normalized=False)
+    distribution = ts.distribution(start, end)
     assert close(distribution.mean(), expected, scale)
     assert close(
         ts.mean(start, end, interpolate="linear"),
@@ -784,7 +781,7 @@ def test_hour_of_day_in_the_repeated_hour():
     """All of these 20 minutes are in hour 1."""
     ts = TimeSeries({FIRST: 1, SECOND: 1})
     result = dict(ts.distribution_by_hour_of_day(**ts.measured_span()))
-    assert dict(result[1].items()) == {1: 1}
+    assert dict(result[1].items()) == {1: 20 * 60}
 
 
 def test_real_time_without_measurements():
@@ -792,7 +789,7 @@ def test_real_time_without_measurements():
     day = datetime.datetime(2020, 3, 8, tzinfo=NEW_YORK)
     window = day, day + timedelta(days=1)
     ts = TimeSeries(default=1)
-    distribution = ts.distribution(*window, normalized=False)
+    distribution = ts.distribution(*window)
     assert distribution.total() == 23 * 3600
     assert len(ts.sample(3600, *window)) == 24
 
@@ -1177,7 +1174,7 @@ def test_distribution_by_hour_of_day_and_day_of_week(by, data):
     result = calculate()
     assert [key for key, _ in result] == list(range(first, last + 1))
     for key, histogram in result:
-        assert same_histogram(histogram, rows[key], normalized=True)
+        assert same_histogram(histogram, rows[key])
 
 
 def test_pytz_hour_that_is_skipped():
