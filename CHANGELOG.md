@@ -73,6 +73,9 @@ reasons are in `docs/principles.md`.
   fraction of the time. Statistics like `mean`, `median` and `quantile` are the
   same either way, but code that reads the counts, like `h["on"]`, now gets
   seconds instead of a fraction.
+- `distribution(interpolate=...)` is removed: a histogram of a straight line
+  between measurements had only the right mean. `mean(interpolate="linear")`
+  stays, and `moving_average` takes `interpolate` too (#301).
 - `merge(unknown=...)` without an `operation` raises `TypeError`: `unknown` is
   only for the operation. It used to have no effect.
 - `threshold` is removed: `ts.threshold(v)` is `ts > v` or `ts.gt(v)`, and

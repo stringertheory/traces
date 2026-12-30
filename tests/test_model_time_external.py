@@ -433,14 +433,6 @@ def test_mean(data):
         return
     scale = largest([ts.default, *ts._d.values()])
     assert close(calculate(), weighted_mean(weights), scale)
-    if linear:
-        distribution = ts.distribution(
-            *window,
-            mask=mask,
-            interpolate="linear",
-            unknown=unknown,
-        )
-        assert same_histogram(distribution, add_up(weights), scale=scale)
 
 
 @given(st.data())
@@ -713,6 +705,7 @@ def test_moving_average(data):
         # half a nanosecond is rounded
         assume(pd.Timedelta(width).value % 2 == 0)
     unknown = data.draw(st.sampled_from(UNKNOWN_OPTIONS))
+    linear = data.draw(st.booleans())
 
     def calculate():
         return ts.moving_average(
@@ -721,6 +714,7 @@ def test_moving_average(data):
             start,
             end,
             placement=placement,
+            interpolate="linear" if linear else "previous",
             unknown=unknown,
         )
 
@@ -743,6 +737,7 @@ def test_moving_average(data):
             exact.mean(
                 t - offset[placement],
                 t - offset[placement] + exact_width,
+                linear=linear,
                 unknown=unknown,
             )
             for t in exact_times

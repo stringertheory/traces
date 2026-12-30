@@ -1639,6 +1639,7 @@ class TimeSeries:
         start=None,
         end=None,
         placement="center",
+        interpolate="previous",
         unknown="raise",
     ):
         """Averaging over regular intervals.
@@ -1650,8 +1651,9 @@ class TimeSeries:
 
         `start` and `end` are needed: to use the time from the first to
         the last measurement, `**ts.measured_span()`. A window can go
-        outside of them, and `unknown` says what to do with time in a
-        window at which the value is UNKNOWN, as for `mean`.
+        outside of them. `interpolate` and `unknown` are as for `mean`:
+        each result is `ts.mean(window_start, window_end, ...)` with the
+        same options.
 
         """
         if placement not in ("center", "left", "right"):
@@ -1691,6 +1693,7 @@ class TimeSeries:
                 "ts.moving_average(period, ..., {})",
                 window_start,
                 window_end,
+                interpolate=interpolate,
                 unknown=unknown,
             ).mean()
             if isinstance(mean, Fraction):
@@ -1839,7 +1842,6 @@ class TimeSeries:
         start=None,
         end=None,
         mask=None,
-        interpolate="previous",
         unknown="raise",
     ):
         """How long the value was each value, from `start` to `end`.
@@ -1860,15 +1862,6 @@ class TimeSeries:
             mask (:obj:`TimeSeries`, optional): Only count the time at
                 which the mask is truthy.
 
-            interpolate (str, optional): Method for interpolating
-                between measurement points: either "previous"
-                (default) or "linear". Note: if "previous" is used,
-                then the resulting histogram is exact. If "linear" is
-                given, then the values used for the histogram are the
-                average value for each segment -- the mean of this
-                histogram will be exact, but higher moments (variance)
-                will be approximate.
-
             unknown: What to do if the value (or the mask) is UNKNOWN for
                 some of the time: "raise" (default), "exclude" that time,
                 or "propagate", so that UNKNOWN is one of the values.
@@ -1887,7 +1880,6 @@ class TimeSeries:
             start,
             end,
             mask=mask,
-            interpolate=interpolate,
             unknown=unknown,
         )
 
@@ -1901,6 +1893,9 @@ class TimeSeries:
         interpolate="previous",
         unknown="raise",
     ):
+        # with "linear", each period counts at its average value: that
+        # gives the exact mean, but not a histogram of the values, so only
+        # mean uses it
         periods = self._weighted_periods(
             name,
             call,

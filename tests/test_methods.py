@@ -451,3 +451,21 @@ def test_repr():
     assert "<..." not in repr(ts)
 
     assert "<..." in str(ts)
+
+
+def test_moving_average_with_linear_interpolation():
+    ts = traces.TimeSeries({0: 0, 10: 10})
+    left = ts.moving_average(10, 10, start=0, end=10, placement="left")
+    assert left[0] == (0, 0)
+    linear = ts.moving_average(
+        10, 10, start=0, end=10, placement="left", interpolate="linear"
+    )
+    assert linear[0] == (0, 5)
+    assert linear[0][1] == ts.mean(0, 10, interpolate="linear")
+
+
+def test_distribution_has_no_linear_interpolation():
+    """A ramp has no histogram that's right, only a right mean."""
+    ts = traces.TimeSeries({0: 0, 10: 10})
+    with pytest.raises(TypeError):
+        ts.distribution(0, 10, interpolate="linear")

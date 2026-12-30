@@ -191,8 +191,7 @@ The reductions:
   ``bin`` and ``distribution_by_*``; ``.normalized()`` gives the fraction
   of the time. With
   ``unknown="propagate"``, time at ``UNKNOWN`` is counted under the key
-  ``UNKNOWN``. With ``interpolate="linear"`` each period counts at its
-  average value.
+  ``UNKNOWN``.
 * ``mean`` is the time-weighted average of ``distribution``. If no time
   counts, it is ``UNKNOWN``.
 * ``all`` and ``any`` are whether the value is truthy at all times or at

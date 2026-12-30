@@ -459,7 +459,9 @@ compare the values of calculated series, use `equals`.
 Everything in traces takes the value at a time to be the most recent
 measured value. Linear interpolation, a straight line between
 measurements, is an option on the methods that can answer it exactly:
-`get`, `sample`, `mean`, `distribution` and `moving_average`.
+`get`, `sample`, `mean` and `moving_average`. A distribution has no
+exact answer for a straight line, so `distribution`, `bin` and
+`distribution_by_*` only take steps.
 
 ```python
 ts = TimeSeries({0: 0, 10: 10})
