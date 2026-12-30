@@ -576,8 +576,8 @@ def test_n_points(data):
     }
     start, end = resolve(*window)
 
-    def calculate(normalized=False):
-        return ts.n_points(*window, mask=mask, normalized=normalized, **include)
+    def calculate():
+        return ts.n_points(*window, mask=mask, **include)
 
     if is_backwards(calculate, start, end):
         return
@@ -587,8 +587,6 @@ def test_n_points(data):
     if is_refused(expected, calculate):
         return
     assert calculate() == expected
-    if model.points:
-        assert close(calculate(True), Fraction(expected, len(model.points)))
 
 
 # -- sampling ---------------------------------------------------------------

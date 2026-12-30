@@ -2000,7 +2000,6 @@ class TimeSeries:
         mask=None,
         include_start=True,
         include_end=False,
-        normalized=False,
     ):
         """The number of measurements from `start` to `end`, where `mask`
         is truthy. Leaving out `start` or `end` means from the beginning or
@@ -2011,8 +2010,6 @@ class TimeSeries:
             include_start, include_end (bool): Whether to count a
                 measurement at exactly the start or the end of each
                 stretch of time that counts.
-
-            normalized (bool): Divide by the number of measurements.
 
         Returns:
 
@@ -2041,9 +2038,6 @@ class TimeSeries:
             )
 
             count += end_count - start_count
-
-        if normalized and count:
-            count /= self.n_measurements()
 
         return count
 
@@ -2121,7 +2115,7 @@ class TimeSeries:
             yield previous_t, list(state)
 
     @classmethod
-    def merge(cls, ts_list, compact=False, operation=None, unknown="propagate"):
+    def merge(cls, ts_list, compact=False, operation=None, unknown=NotGiven):
         """A TimeSeries whose value at each time is the list of the values
         of the series in `ts_list` at that time, or `operation` of that
         list. That includes the default. It has a measurement at each time
@@ -2134,11 +2128,13 @@ class TimeSeries:
 
             operation (optional): A function of the list of values.
 
-            unknown: What to do at a time at which one of the values is
-                UNKNOWN: "propagate" (default), so that the result is
-                UNKNOWN without calling `operation`; "exclude", so that
-                `operation` gets the known values, and the result is
-                UNKNOWN only if none is known; or "raise".
+            unknown: Only with `operation`, what to do at a time at
+                which one of the values is UNKNOWN: "propagate" (default),
+                so that the result is UNKNOWN without calling `operation`;
+                "exclude", so that `operation` gets the known values, and
+                the result is UNKNOWN only if none is known; or "raise".
+                Without `operation`, each list has UNKNOWN where the value
+                of a series is unknown.
 
             >>> a = TimeSeries({0: 1, 5: UNKNOWN})
             >>> b = TimeSeries({0: 2, 3: 4})
@@ -2148,6 +2144,14 @@ class TimeSeries:
             TimeSeries({0: 3, 3: 5, 5: 4})
 
         """
+        if unknown is NotGiven:
+            unknown = "propagate"
+        elif operation is None:
+            msg = (
+                "merge(unknown=...) is only for the operation; without one, "
+                "each list has UNKNOWN where the value of a series is unknown"
+            )
+            raise TypeError(msg)
         _check_unknown_option(unknown)
         # this goes through the list twice, so make sure that's possible
         ts_list = list(ts_list)
@@ -2573,9 +2577,9 @@ class TimeSeries:
         """
         return self._unary(function, compact=compact)
 
-    def to_bool(self, invert=False, default=NotGiven, compact=False):
-        """The truth value of the value at each time, or the opposite if
-        `invert`. UNKNOWN stays UNKNOWN.
+    def to_bool(self, default=NotGiven, compact=False):
+        """The truth value of the value at each time. UNKNOWN stays
+        UNKNOWN; `~ts` gives the opposite.
 
             >>> TimeSeries({0: 0, 1: None, 2: "a", 3: UNKNOWN}).to_bool()
             TimeSeries({0: False, 1: False, 2: True, 3: UNKNOWN})
@@ -2591,19 +2595,8 @@ class TimeSeries:
 
         """
         return self.operation(
-            None,
-            lambda x, _: bool(x) != invert,
-            default=default,
-            compact=compact,
+            None, lambda x, _: bool(x), default=default, compact=compact
         )
-
-    def threshold(self, value, inclusive=False, compact=False):
-        """True where the value is > `value`, or >= if `inclusive`. The
-        same as `ts > value` or `ts >= value`.
-
-        """
-        function = operator.ge if inclusive else operator.gt
-        return self.operation(value, function, compact=compact)
 
     def eq(self, other, tolerance=None, compact=False):
         """Time by time, whether the value is the same as that of `other`,
@@ -2815,8 +2808,8 @@ class TimeSeries:
     __rxor__ = __xor__
 
     def __invert__(self):
-        """Allow ~a syntax"""
-        return self.to_bool(invert=True)
+        """Time by time, `not a`. UNKNOWN stays UNKNOWN."""
+        return self._unary(operator.not_)
 
     def __lt__(self, other):
         """Time by time, `a < b`."""

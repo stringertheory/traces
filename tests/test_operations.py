@@ -13,8 +13,8 @@ def test_scalar_ops():
     a.set(datetime.datetime(2015, 3, 4), 2)
 
     ts_half = a.multiply(0.5)
-    ts_bool = a.to_bool(invert=False)
-    ts_threshold = a.threshold(value=1.1)
+    ts_bool = a.to_bool()
+    ts_threshold = a.gt(1.1)
 
     # test before domain, should give default value
     assert ts_half[datetime.datetime(2015, 2, 24)] is UNKNOWN
@@ -169,5 +169,5 @@ def test_logical_operations():
     assert list((ts1 ^ ts2).items()) == a_xor
 
     a_not = [(0, True), (2, False), (3, True), (4, False), (10, False)]
-    assert list(ts1.to_bool(invert=True).items()) == a_not
+    assert list((~ts1.to_bool()).items()) == a_not
     assert list((~ts1).items()) == a_not

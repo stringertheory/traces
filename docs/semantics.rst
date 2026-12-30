@@ -114,7 +114,7 @@ operand has one.
 * This holds for ``+ - * / // % **``, ``& | ^``, unary ``- + abs ~``, the
   comparisons ``< <= > >=``, and the methods ``sum``, ``difference``,
   ``multiply``, ``logical_and``, ``logical_or``, ``logical_xor``,
-  ``to_bool``, ``threshold``, ``lt``, ``le``, ``gt``, ``ge``, ``eq``, ``ne``,
+  ``to_bool``, ``lt``, ``le``, ``gt``, ``ge``, ``eq``, ``ne``,
   ``map`` and ``operation``.
 * ``==`` and ``!=`` are the exception: they compare the record (see above).
   The time-by-time versions are ``a.eq(b)`` and ``a.ne(b)``, which also take
@@ -148,6 +148,9 @@ measurement at each time that any input has one. Where a value is
 ``UNKNOWN``, ``unknown="propagate"`` (the default) gives ``UNKNOWN`` without
 calling ``operation``, ``unknown="exclude"`` calls it with the values that
 are known (``UNKNOWN`` if none is), and ``unknown="raise"`` raises.
+``unknown`` is only for the operation: without one, each list has
+``UNKNOWN`` where an input's value is unknown, and ``unknown=`` raises
+``TypeError``.
 
 Reductions
 ----------
@@ -218,8 +221,7 @@ The reductions:
   returned. Dates count as midnight with an index.
 * ``n_points`` counts measurements in the masked time. Each maximal
   stretch of truthy mask is one interval, closed on the left if
-  ``include_start`` and on the right if ``include_end``. ``normalized``
-  divides by the number of measurements.
+  ``include_start`` and on the right if ``include_end``.
 * ``bin(size, start, end)`` divides time in bins, and returns a ``dict``
   from the start of each bin to its distribution (with
   ``normalized=False``), in time order, from the bin

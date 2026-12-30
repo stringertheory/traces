@@ -534,6 +534,8 @@ unreleased work in pull request #298:
   argument (`"6 hours"`) or a list of their edges. Counts that don't
   divide the next larger unit evenly raise.
 - `bin` gives the distribution in each bin, without `transform`.
+- `threshold`, `to_bool(invert=...)` and `n_points(normalized=...)` are
+  removed, and `merge` takes `unknown` only with an `operation`.
 - `moving_average` has no `pandas` option; it returns a list, like
   `sample`.
 - `rebin` and `bin(smaller=...)` are removed: `bin` takes one pass over

@@ -31,7 +31,7 @@ reasons are in `docs/principles.md`.
   measurement, although it isn't counted as a measurement. So:
   - An operator applies the same function to the defaults as to the values, and
     `(a - b).default` is `a.default - b.default` instead of `None`. This
-    includes `*`, `&`, `|`, `^`, `threshold` and `operation` (#113, #279). An
+    includes `*`, `&`, `|`, `^`, `gt` and `operation` (#113, #279). An
     explicit `operation(..., default=x)` works as before.
   - If that raises an error for the defaults, such as `a / b` with a default of 0
     for both, then so does the operator.
@@ -67,6 +67,12 @@ reasons are in `docs/principles.md`.
 - `moving_average(pandas=True)` is removed, so that `sample`, `moving_average`
   and `bin` all return plain Python results. Use
   `pd.Series(dict(ts.moving_average(...)))`.
+- `merge(unknown=...)` without an `operation` raises `TypeError`: `unknown` is
+  only for the operation. It used to have no effect.
+- `threshold` is removed: `ts.threshold(v)` is `ts > v` or `ts.gt(v)`, and
+  `inclusive=True` is `ts >= v` or `ts.ge(v)`. `to_bool(invert=True)` is
+  removed: use `~ts`. `n_points(normalized=True)` is removed: it divided by the
+  number of measurements in the whole series, whatever the range.
 - `bin(transform=...)` is removed: `bin` gives the distribution in each bin,
   and the mean or another statistic comes from it, like
   `{start: h.mean() for start, h in bins.items()}`. For the number of
@@ -113,7 +119,7 @@ reasons are in `docs/principles.md`.
   uses `None` for "not known". A `TypeError` caused by `None` in a calculation
   suggests it.
 - `compact=` on `sum`, `difference`, `multiply`, `logical_*`, `operation`,
-  `to_bool`, `threshold`, `is_not_none` and `iterperiods`.
+  `to_bool`, `is_not_none` and `iterperiods`.
 - `ts.equals(other, start, end)` compares the values of two series, optionally in
   a part of the time.
 - `+ - * / // % **` with a series or constant on either side, `-ts`, `+ts` and

@@ -242,7 +242,6 @@ COVERED = {
     "timeseries.TimeSeries.replace": "operators::test_replace",
     "timeseries.TimeSeries.slice": "time::test_slice",
     "timeseries.TimeSeries.sum": "operators::test_named_methods",
-    "timeseries.TimeSeries.threshold": "operators::test_threshold",
     "timeseries.TimeSeries.to_bool": "operators::test_to_bool",
     "timeseries.TimeSeries.to_json": "io::test_json_round_trip",
     "timeseries.TimeSeries.unknown_intervals": "time::test_unknown_intervals_and_is_known",

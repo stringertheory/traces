@@ -68,8 +68,8 @@ def test_3_operators_work_time_by_time():
     assert temp + 1 == TimeSeries({0: 21, 10: 26}, default=19)
     assert 1 + temp == temp + 1
     assert (temp > 22) == TimeSeries({0: False, 10: True}, default=False)
-    assert (temp > 22) == (temp > 22) == temp.gt(22) == temp.threshold(22)
-    assert (temp >= 25) == temp.ge(25) == temp.threshold(25, inclusive=True)
+    assert (temp > 22) == (temp > 22) == temp.gt(22)
+    assert (temp >= 25) == temp.ge(25)
     assert (temp <= 20) == temp.le(20)
     assert (temp < 20) == temp.lt(20)
     assert -temp == TimeSeries({0: -20, 10: -25}, default=-18)
@@ -322,10 +322,13 @@ def test_7_one_option_one_name():
     ts = TimeSeries({0: 1, 5: 1, 10: 2})
     for call in (
         lambda unknown: ts.mean(0, 10, unknown=unknown),
-        lambda unknown: TimeSeries.merge([ts], unknown=unknown),
+        lambda unknown: TimeSeries.merge([ts], operation=sum, unknown=unknown),
     ):
         with pytest.raises(ValueError, match="unknown"):
             call("ignore")
+    # unknown is only for the operation
+    with pytest.raises(TypeError, match="only for the operation"):
+        TimeSeries.merge([ts], unknown="raise")
 
 
 def test_8_defaults_keep_information():

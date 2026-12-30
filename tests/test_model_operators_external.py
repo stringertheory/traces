@@ -332,16 +332,6 @@ def test_replace(data, compact):
     )
 
 
-@given(st.data(), st.booleans())
-def test_threshold(data, inclusive):
-    """`threshold` is another name for `>` or `>=`."""
-    axis = data.draw(ANY_AXIS)
-    a, _ = data.draw(pairs(axis, NUMBER_OR_UNKNOWN))
-    limit = data.draw(NUMBER_OR_UNKNOWN)
-    expected = a >= limit if inclusive else a > limit
-    assert a.threshold(limit, inclusive=inclusive) == expected
-
-
 @given(st.data())
 def test_exact_values(data):
     """Decimals, timedeltas and complex numbers work like in Python."""
@@ -423,7 +413,7 @@ def test_map(data, compact):
     )
 
 
-# -- operation, to_bool and threshold ---------------------------------------
+# -- operation and to_bool ---------------------------------------------------
 
 
 @given(st.data())
@@ -493,15 +483,17 @@ def test_to_bool(data, invert):
     a, model = data.draw(pairs(axis, ANY_VALUE))
     function = unless_unknown(lambda v: not v if invert else bool(v))
     expected = combine(function, model)
-    results = [a.to_bool(invert=invert)]
-    results += [~a] if invert else [a.to_bool()]
+    results = [~a, ~a.to_bool()] if invert else [a.to_bool()]
     for result in results:
         assert same_items(result.items(), expected.points)
         assert all(v is UNKNOWN or type(v) is bool for _, v in result)  # noqa: E721
         assert exactly(result.default, expected.default)
 
     default = data.draw(ANY_VALUE)
-    result = a.to_bool(invert=invert, default=default)
+    result = a.to_bool(default=default)
+    if invert:
+        result = ~result
+        default = UNKNOWN if default is UNKNOWN else not default
     assert same_items(result.items(), expected.points)
     assert exactly(result.default, default)
 
@@ -569,26 +561,29 @@ def test_merge(data, name, unknown, use_iterator):
     axis = data.draw(ANY_AXIS)
     values = numbers(unknown=True) if name in ("sum", "max") else ANY_VALUE
     series, models = data.draw(many_pairs(axis, values))
+    # unknown is only for the operation
+    options = {"operation": operation, "unknown": unknown}
+    if operation is None:
+        with pytest.raises(TypeError, match="only for the operation"):
+            TimeSeries.merge(series, **options)
+        options = {}
     try:
         expected = combine(lambda *values: function(list(values)), *models)
     except Refused:
         with pytest.raises(ValueError, match="UNKNOWN"):
-            TimeSeries.merge(series, operation=operation, unknown=unknown)
+            TimeSeries.merge(series, **options)
         return
     except ValueError:  # max of nothing
         return
 
-    full = TimeSeries.merge(
-        as_input(series, use_iterator), operation=operation, unknown=unknown
-    )
+    full = TimeSeries.merge(as_input(series, use_iterator), **options)
     assert same_items(full.items(), expected.points)
     assert same(full.default, expected.default)
 
     result = TimeSeries.merge(
         as_input(series, use_iterator),
         compact=True,
-        operation=operation,
-        unknown=unknown,
+        **options,
     )
     assert set(result._d.keys()) <= set(expected.times())
     assert same(result.default, expected.default)
