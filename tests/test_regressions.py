@@ -196,3 +196,12 @@ def test_moving_average_window_of_large_floats():
     ts = TimeSeries({1e16: 0}, default=1)
     average = ts.moving_average(2.0, start=1e16, end=1e16 + 2)
     assert average[0] == (1e16, 0.5)
+
+
+def test_unary_error_does_not_blame_none():
+    """The error said None might be the cause, because the unary functions
+    were called with None as a second value.
+    """
+    with pytest.raises(TypeError) as error:
+        -TimeSeries({0: "a"})
+    assert "None" not in str(error.value)

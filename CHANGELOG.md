@@ -115,6 +115,7 @@ reasons are in `docs/principles.md`.
   methods and `to_json` failed for some or all units.
 - `Decimal` times work in calculations over time, like `Fraction` times.
 - `moving_average` of large float times could round the end of a window.
+- An error in `-ts`, `+ts` or `abs(ts)` suggested that `None` was the cause.
 - `sample_interval` with `"max"` or `"min"` used the value before the interval.
 - `sample` ignored its mask, and a mask by itself had to be equal to `True`.
 - `n_points` counted a point twice where two parts of a mask touch.

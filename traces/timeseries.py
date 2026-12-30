@@ -2515,7 +2515,9 @@ class TimeSeries:
         return result
 
     def _unary(self, function, compact=False):
-        return self.operation(None, lambda x, _: function(x), compact=compact)
+        # with only the one value, so that an error isn't blamed on None
+        one = _carry_unknown(function)
+        return self._operation(None, lambda x, _: one(x), compact=compact)
 
     def to_bool(self, invert=False, default=NotGiven, compact=False):
         """The truth value of the value at each time, or the opposite if
