@@ -1560,7 +1560,7 @@ class TimeSeries:
         result = []
         for current_time in self._regular_times(start, end, sampling_period):
             window_start = _minus(current_time, before)
-            window_end = _minus(current_time, before - window)
+            window_end = _minus(current_time, _minus(before, window))
 
             # calculate mean over window and add (t, v) tuple to list
             mean = ts._distribution(

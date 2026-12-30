@@ -109,6 +109,7 @@ reasons are in `docs/principles.md`.
 - `mean` and `distribution` counted time at the wrong value for large integer
   times, such as nanoseconds since 1970.
 - `datetime_floor` to weeks could return a later date.
+- `moving_average` of large float times could round the end of a window.
 - `sample_interval` with `"max"` or `"min"` used the value before the interval.
 - `sample` ignored its mask, and a mask by itself had to be equal to `True`.
 - `n_points` counted a point twice where two parts of a mask touch.

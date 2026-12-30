@@ -189,3 +189,10 @@ def test_json_with_nanoseconds_without_pandas(monkeypatch):
     text = '{"2020-01-01T00:00:00.123456": 1}'
     ts = TimeSeries.from_json(json_string=text)
     assert ts.first_key() == D(2020, 1, 1, 0, 0, 0, 123456)
+
+
+def test_moving_average_window_of_large_floats():
+    """The end of the window was rounded to the start of it."""
+    ts = TimeSeries({1e16: 0}, default=1)
+    average = ts.moving_average(2.0, start=1e16, end=1e16 + 2)
+    assert average[0] == (1e16, 0.5)
