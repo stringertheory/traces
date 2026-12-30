@@ -536,6 +536,8 @@ unreleased work in pull request #298:
   argument (`"6 hours"`) or a list of their edges. Counts that don't
   divide the next larger unit evenly raise.
 - `bin` gives the distribution in each bin, without `transform`.
+- `iter_merge_transitions` defaults to `compact=True`, like
+  `iter_transitions`.
 - Distributions give durations; `normalized=` is removed, and
   `.normalized()` gives fractions.
 - `threshold`, `to_bool(invert=...)` and `n_points(normalized=...)` are

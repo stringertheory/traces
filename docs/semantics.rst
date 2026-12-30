@@ -152,6 +152,14 @@ are known (``UNKNOWN`` if none is), and ``unknown="raise"`` raises.
 ``UNKNOWN`` where an input's value is unknown, and ``unknown=`` raises
 ``TypeError``.
 
+``iter_merge`` yields ``(time, list)`` at each time any input has a
+measurement, and ``iter_merge_transitions`` yields ``(time, index,
+previous, value)`` for each change of an input's value, or for each
+measurement with ``compact=False``; for one series that's
+``iter_transitions`` with the index. ``iter_merge(compact=True)`` and
+``count_by_value(compact=True)`` leave out the times at which the result
+only repeats itself, starting from the defaults.
+
 Reductions
 ----------
 

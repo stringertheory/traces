@@ -95,6 +95,34 @@ def _same_value(x, y, tolerance=None):
         return False
 
 
+def _same_values(a, b):
+    """Whether two lists of values say the same thing, value by value."""
+    return all(_same_value(x, y) for x, y in zip(a, b, strict=True))
+
+
+def _all_merge_transitions(timeseries_list):
+    """(time, index, previous_value, new_value) for every measurement of
+    every series, in order of time.
+    """
+    timeseries_list = list(timeseries_list)
+
+    # Flat-sort strategy: extract all transitions and sort once.
+    # Faster than a heap for in-memory data due to timsort's
+    # cache-friendliness and lower per-element overhead. See
+    # docs/merge_strategies.rst for alternatives and tradeoffs.
+    triples = []
+    for index, ts in enumerate(timeseries_list):
+        for t, v in ts:
+            triples.append((t, index, v))
+    triples.sort()
+
+    state = [ts.default for ts in timeseries_list]
+    for t, index, next_value in triples:
+        previous_value = state[index]
+        state[index] = next_value
+        yield t, index, previous_value, next_value
+
+
 def _looks_like_series(value):
     """Whether a value has times of its own, so that using it as one value
     at all times would be a mistake.
@@ -2031,9 +2059,10 @@ class TimeSeries:
         return count
 
     @staticmethod
-    def iter_merge_transitions(timeseries_list):
+    def iter_merge_transitions(timeseries_list, compact=True):
         """Yield (time, index, previous_value, new_value) for each
-        transition across all timeseries.
+        transition across all timeseries: each change of value, or each
+        measurement if `compact=False`, like `iter_transitions`.
 
         This is more memory-efficient than iter_merge for large numbers
         of timeseries because it yields individual transitions instead
@@ -2046,6 +2075,8 @@ class TimeSeries:
 
         Args:
             timeseries_list: An iterable of TimeSeries objects.
+            compact (bool): If True (default), only the measurements at
+                which the value changes; if False, every measurement.
 
         Yields:
             Tuples of (time, index, previous_value, new_value) where:
@@ -2054,29 +2085,19 @@ class TimeSeries:
                 - previous_value: the value before the transition
                 - new_value: the value after the transition
         """
-        timeseries_list = list(timeseries_list)
-
-        # Flat-sort strategy: extract all transitions and sort once.
-        # Faster than a heap for in-memory data due to timsort's
-        # cache-friendliness and lower per-element overhead. See
-        # docs/merge_strategies.rst for alternatives and tradeoffs.
-        triples = []
-        for index, ts in enumerate(timeseries_list):
-            for t, v in ts:
-                triples.append((t, index, v))
-        triples.sort()
-
-        state = [ts.default for ts in timeseries_list]
-        for t, index, next_value in triples:
-            previous_value = state[index]
-            state[index] = next_value
-            yield t, index, previous_value, next_value
+        for t, index, previous_value, next_value in _all_merge_transitions(
+            timeseries_list
+        ):
+            if not (compact and _same_value(previous_value, next_value)):
+                yield t, index, previous_value, next_value
 
     @classmethod
-    def iter_merge(cls, timeseries_list):
+    def iter_merge(cls, timeseries_list, compact=False):
         """Iterate through several time series in order, yielding (time, list)
         tuples where list is the values of each individual TimeSeries
-        in the list at time t.
+        in the list at time t. With `compact=True`, leave out the times at
+        which the list only repeats the one before it, starting with the
+        list of the defaults.
 
         Note: yields a full K-element list copy at each unique time.
         For large K, consider iter_merge_transitions which yields
@@ -2089,18 +2110,19 @@ class TimeSeries:
             return
 
         state = [ts.default for ts in timeseries_list]
+        previous = list(state)
         previous_t = object()
         first = True
-        for t, index, _prev, value in cls.iter_merge_transitions(
-            timeseries_list
-        ):
+        for t, index, _prev, value in _all_merge_transitions(timeseries_list):
             if not first and t != previous_t:
-                yield previous_t, list(state)
+                if not (compact and _same_values(previous, state)):
+                    yield previous_t, list(state)
+                previous = list(state)
             state[index] = value
             previous_t = t
             first = False
 
-        if not first:
+        if not first and not (compact and _same_values(previous, state)):
             yield previous_t, list(state)
 
     @classmethod
@@ -2187,10 +2209,11 @@ class TimeSeries:
             result_data.setdefault(val, []).append((t, counts.get(val, 0)))
 
     @classmethod
-    def count_by_value(cls, ts_list):
+    def count_by_value(cls, ts_list, compact=False):
         """Return a dict mapping each state value to a TimeSeries that
         counts how many of the input timeseries are in that state at
-        each point in time.
+        each point in time. With `compact=True`, each count leaves out
+        measurements that only repeat the count before them.
 
         Efficient for many timeseries with few discrete states (e.g.
         boolean on/off, ticket open/closed). Uses
@@ -2221,7 +2244,7 @@ class TimeSeries:
         previous_t = object()
         pending = []
 
-        for t, _index, prev_val, new_val in cls.iter_merge_transitions(ts_list):
+        for t, _index, prev_val, new_val in _all_merge_transitions(ts_list):
             if t != previous_t and pending:
                 cls._flush_pending(pending, previous_t, counts, result_data)
                 pending = []
@@ -2245,6 +2268,8 @@ class TimeSeries:
             ts = cls(default=initial_counts.get(val, 0))
             if val in result_data:
                 ts.set_many(result_data[val])
+            if compact:
+                ts.compact()
             result[val] = ts
 
         return result

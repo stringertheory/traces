@@ -76,6 +76,10 @@ reasons are in `docs/principles.md`.
 - `distribution(interpolate=...)` is removed: a histogram of a straight line
   between measurements had only the right mean. `mean(interpolate="linear")`
   stays, and `moving_average` takes `interpolate` too (#301).
+- `iter_merge_transitions` gives only the changes of value by default, like
+  `iter_transitions`; `compact=False` gives every measurement, as before.
+  `iter_merge(compact=True)` and `count_by_value(compact=True)` leave out
+  repeats; both keep every time by default.
 - `merge(unknown=...)` without an `operation` raises `TypeError`: `unknown` is
   only for the operation. It used to have no effect.
 - `threshold` is removed: `ts.threshold(v)` is `ts > v` or `ts.gt(v)`, and

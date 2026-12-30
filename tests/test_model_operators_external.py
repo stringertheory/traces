@@ -612,26 +612,43 @@ def test_merge_that_fails(data, compact):
     )
 
 
-@given(st.data(), st.booleans())
-def test_iter_merge(data, use_iterator):
+def same_lists(a, b):
+    return all(same(x, y) for x, y in zip(a, b, strict=True))
+
+
+@given(st.data(), st.booleans(), st.booleans())
+def test_iter_merge(data, use_iterator, compact):
     """`iter_merge` gives each time that anything is measured once, with
-    a new list of the values of all series.
+    a new list of the values of all series. With `compact`, only the times
+    at which the list changes, starting from the list of the defaults.
     """
     axis = data.draw(ANY_AXIS)
     series, models = data.draw(many_pairs(axis, ANY_VALUE))
     all_times = sorted({t for model in models for t in model.times()})
     expected = [(t, [m.at(t) for m in models]) for t in all_times]
+    if compact:
+        previous, changes = [m.default for m in models], []
+        for t, values in expected:
+            if not same_lists(previous, values):
+                changes.append((t, values))
+            previous = values
+        expected = changes
     got = []
-    for time, values in TimeSeries.iter_merge(as_input(series, use_iterator)):
+    merged = TimeSeries.iter_merge(
+        as_input(series, use_iterator), compact=compact
+    )
+    for time, values in merged:
         got.append((time, copy.copy(values)))
         values.clear()
     assert same_items(got, expected)
 
 
-@given(st.data(), st.booleans())
-def test_iter_merge_transitions(data, use_iterator):
-    """`iter_merge_transitions` gives each measurement, in order of time
-    and then of the list, with the value of that series before it.
+@given(st.data(), st.booleans(), st.booleans())
+def test_iter_merge_transitions(data, use_iterator, compact):
+    """`iter_merge_transitions` gives each measurement with
+    `compact=False`, in order of time and then of the list, with the value
+    of that series before it; by default only the changes. For one series,
+    that's `iter_transitions` with the index.
     """
     axis = data.draw(ANY_AXIS)
     series, models = data.draw(many_pairs(axis, ANY_VALUE))
@@ -642,18 +659,30 @@ def test_iter_merge_transitions(data, use_iterator):
                 before = [v for t, v in model.points if t < time]
                 previous = before[-1] if before else model.default
                 expected.append((time, index, previous, model.at(time)))
-    got = TimeSeries.iter_merge_transitions(as_input(series, use_iterator))
+    if compact:
+        expected = [row for row in expected if not same(row[2], row[3])]
+    got = list(
+        TimeSeries.iter_merge_transitions(
+            as_input(series, use_iterator), compact=compact
+        )
+    )
     assert same_items(got, expected)
+    if len(series) == 1:
+        single = series[0].iter_transitions(compact=compact)
+        assert same_items([(t, p, v) for t, _, p, v in got], list(single))
 
 
-@given(st.data(), st.booleans())
-def test_count_by_value(data, use_iterator):
+@given(st.data(), st.booleans(), st.booleans())
+def test_count_by_value(data, use_iterator, compact):
     """`count_by_value` has for each value how many of the series have it
-    at every time. All of them together are the number of series.
+    at every time. All of them together are the number of series. With
+    `compact`, no count repeats the one before it.
     """
     axis = data.draw(ANY_AXIS)
     series, models = data.draw(many_pairs(axis, OTHER_VALUE))
-    result = TimeSeries.count_by_value(as_input(series, use_iterator))
+    result = TimeSeries.count_by_value(
+        as_input(series, use_iterator), compact=compact
+    )
     values = {v for model in models for _, v in model.points}
     values |= {model.default for model in models}
     assert set(result) == values
@@ -662,6 +691,11 @@ def test_count_by_value(data, use_iterator):
         for tick in EVERYWHERE:
             time = axis.time(tick)
             assert counts[time] == [m.at(time) for m in models].count(value)
+        if compact:
+            previous = counts.default
+            for _, n in counts:
+                assert n != previous
+                previous = n
 
 
 # -- shift and the rules together ------------------------------------------
