@@ -151,6 +151,8 @@ reasons are in `docs/principles.md`.
 
 ### Fixed
 
+- The UNKNOWN error from `distribution_by_hour_of_day` and
+  `distribution_by_day_of_week` names their range, not all of time.
 - `mean(interpolate="linear")` over a window that starts or ends at a `Fraction`
   near a very large float lost the difference, like 1 from 1e16.
 - `bin()` by several hours, minutes or seconds after the clocks skip a time:

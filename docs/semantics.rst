@@ -268,6 +268,30 @@ The reductions:
   ``n_units`` counts from the first week of the ISO year, month of the
   year, day of the month, hour of the day, and so on.
 
+Repeated calculations
+---------------------
+
+A method that repeats another calculation gives what one call of it gives,
+with the same options:
+
+* ``sample`` is ``get`` at each time, with the same ``interpolate``. It
+  has no ``unknown``, because ``get`` has none, and its ``mask`` chooses
+  the times instead of the time that counts.
+* ``moving_average`` is ``mean`` over each window, with the same
+  ``interpolate`` and ``unknown``. It has no ``mask`` yet.
+* ``bin`` is ``distribution`` over the part of each bin from ``start`` to
+  ``end``, with the same ``mask`` and ``unknown``.
+* ``distribution_by_hour_of_day`` and ``distribution_by_day_of_week`` are
+  ``distribution`` with the mask of each hour or day, with the same
+  ``unknown``, and the groups add up to the distribution of all of the
+  time. They have no ``mask`` of their own yet.
+* ``rising_edges`` and ``falling_edges`` are the transitions of
+  ``iter_transitions`` that go up or down, with the same ends. They have
+  no ``compact``: a measurement that repeats the value is never an edge.
+* Over a finite time, ``all`` and ``any`` are whether every value or some
+  value in the ``distribution`` is truthy, with the same ``mask`` and
+  ``unknown``.
+
 Periods and slices
 ------------------
 

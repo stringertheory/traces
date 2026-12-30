@@ -3185,7 +3185,12 @@ class TimeSeries:
         result = []
         for hour in range(first, last + 1):
             mask = hour_of_day(start, end, hour)
-            result.append((hour, self.distribution(mask=mask, unknown=unknown)))
+            result.append(
+                (
+                    hour,
+                    self.distribution(start, end, mask=mask, unknown=unknown),
+                )
+            )
 
         return result
 
@@ -3208,7 +3213,12 @@ class TimeSeries:
         result = []
         for week in range(first, last + 1):
             mask = day_of_week(start, end, week)
-            result.append((week, self.distribution(mask=mask, unknown=unknown)))
+            result.append(
+                (
+                    week,
+                    self.distribution(start, end, mask=mask, unknown=unknown),
+                )
+            )
 
         return result
 

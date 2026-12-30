@@ -79,6 +79,7 @@ The rules for the API are in `docs/principles.md`. Decide new methods and change
 Tests are in `tests/`. Files ending in `_external.py` require dev dependencies (numpy, pandas, scipy, matplotlib). The CI runs `test-only-main` first to verify core functionality works without these optional dependencies.
 
 - `test_model_*_external.py`: Hypothesis property tests that compare traces with the simple reference model in `tests/reference_model.py`; strategies are in `tests/strategies_external.py`
+- `test_consistency_external.py`: A method that repeats another calculation (`sample`, `moving_average`, `bin`, the edges) gives what one call of it gives
 - `test_principles.py`: Tests of each principle in `docs/principles.md`, named after it
 - `test_public_api_external.py`: Every public function and method must be listed in its `COVERED` dict, with the property test that covers it
 - `test_regressions.py`, `test_regressions_external.py`: Bugs that were fixed
