@@ -8,9 +8,11 @@ import datetime
 import math
 import operator
 from datetime import timedelta
+from decimal import Decimal
 from fractions import Fraction
 from zoneinfo import ZoneInfo
 
+import numpy as np
 import pandas as pd
 import pytest
 from hypothesis import assume, given
@@ -24,6 +26,7 @@ from .reference_model import Model, add_up, exact, number, weighted_mean
 from .strategies_external import (
     ALL_AXES,
     CALENDAR_AXES,
+    DATETIME64_AXES,
     EVERY_AXIS,
     NEW_YORK,
     NUMBER_AXES,
@@ -50,7 +53,11 @@ UNITS = ["years", "months", "weeks", "days", "hours", "minutes", "seconds"]
 # in the order of the clock, which is what iterating and looking up go by
 ORDERED_AXES = [name for name in EVERY_AXIS if name not in ZONE_AXES]
 # also the one in which midnight is skipped
-DAY_AXES = [n for n in ORDERED_AXES if n in CALENDAR_AXES + REAL_TIME_AXES]
+DAY_AXES = [
+    n
+    for n in ORDERED_AXES
+    if n in CALENDAR_AXES + REAL_TIME_AXES + DATETIME64_AXES
+]
 DAY_AXES.append("America/Sao_Paulo")
 # short enough for every unit, to limit the number of bins
 SECONDS = dict(
@@ -64,8 +71,11 @@ SECONDS = dict(
 
 def real(time):
     """The same moment in UTC, if the time zone is known. Durations are
-    real time, also for a zone in which the clocks change.
+    real time, also for a zone in which the clocks change. A datetime64 is
+    a Timestamp, which is a datetime to the nanosecond.
     """
+    if isinstance(time, np.datetime64):
+        return pd.Timestamp(time)
     if getattr(time, "tzinfo", None) is None:
         return time
     return time.astimezone(UTC)
@@ -638,9 +648,9 @@ def test_sample_by_seconds(data, seconds):
     """Any number of seconds works for datetimes. Rounding to microseconds
     doesn't add up.
     """
-    names = set(CALENDAR_AXES + ZONE_AXES + REAL_TIME_AXES) - {
-        "nanosecond Timestamp"
-    }
+    names = set(
+        CALENDAR_AXES + ZONE_AXES + REAL_TIME_AXES + DATETIME64_AXES
+    ) - {"nanosecond Timestamp"}
     axis = data.draw(axes(sorted(names)))
     ts, model = data.draw(pairs(axis, any_values()))
     start, end = data.draw(windows(axis))
@@ -648,10 +658,18 @@ def test_sample_by_seconds(data, seconds):
     start, end = real(start), real(end)
     length = exact(end - start)
     assume(seconds <= length < 200 * seconds)
+
+    def step(k):
+        if axis.name in DATETIME64_AXES:
+            # to the nanosecond
+            nanoseconds = round(Fraction(k * seconds) * 10**9)
+            return pd.Timedelta(nanoseconds, unit="ns")
+        return timedelta(seconds=k * seconds)
+
     expected = []
     k = 0
-    while start + timedelta(seconds=k * seconds) <= end:
-        time = start + timedelta(seconds=k * seconds)
+    while start + step(k) <= end:
+        time = start + step(k)
         expected.append((time, model.at(time)))
         k += 1
     result = ts.sample(seconds, *window)
@@ -695,6 +713,9 @@ def test_moving_average(data):
     if placement == "center" and isinstance(width, timedelta):
         assume(width / 2 * 2 == width)
         assume(axis.name != "date" or width.days % 2 == 0)
+    if placement == "center" and axis.name in DATETIME64_AXES:
+        # half a nanosecond is rounded
+        assume(pd.Timedelta(width).value % 2 == 0)
     pandas = data.draw(st.booleans())
     unknown = data.draw(st.sampled_from(UNKNOWN_OPTIONS))
 
@@ -715,6 +736,9 @@ def test_moving_average(data):
         exact = exact_model(model)
         exact_times = [number(t) for t in times]
         exact_width = number(width)
+    if axis.name in DATETIME64_AXES:
+        # numpy rounds half of a timedelta64 to its unit
+        exact_width = pd.Timedelta(width)
     offset = {
         "left": 0 * exact_width,
         "center": exact_width / 2,
@@ -827,7 +851,9 @@ def check_intervals(calculate, model, index, operation, unknown, scale):
 @given(st.data())
 def test_sample_interval(data):
     """The mean, largest or smallest value in each whole period."""
-    axis = data.draw(axes(CALENDAR_AXES + ZONE_AXES + REAL_TIME_AXES))
+    axis = data.draw(
+        axes(CALENDAR_AXES + ZONE_AXES + REAL_TIME_AXES + DATETIME64_AXES)
+    )
     ts, model = data.draw(pairs(axis, numbers(unknown=True)))
     window = data.draw(windows(axis))
     start, end = resolve(*window)
@@ -851,7 +877,9 @@ def test_sample_interval(data):
 @given(st.data())
 def test_sample_interval_with_index(data):
     """The same for the intervals between the times of an index."""
-    axis = data.draw(axes(CALENDAR_AXES + ZONE_AXES + REAL_TIME_AXES))
+    axis = data.draw(
+        axes(CALENDAR_AXES + ZONE_AXES + REAL_TIME_AXES + DATETIME64_AXES)
+    )
     ts, model = data.draw(pairs(axis, numbers(unknown=True)))
     ticks = data.draw(
         st.lists(st.integers(-3, 15), min_size=2, max_size=6, unique=True)
@@ -944,7 +972,13 @@ def check_bins(axis, calculate, model, window, mask, size, transform, unknown):
             assert value == rows
 
 
-BIN_AXES = (*CALENDAR_AXES, *ZONE_AXES, *REAL_TIME_AXES, "date")
+BIN_AXES = (
+    *CALENDAR_AXES,
+    *ZONE_AXES,
+    *REAL_TIME_AXES,
+    *DATETIME64_AXES,
+    "date",
+)
 
 
 @given(st.data())
@@ -1244,7 +1278,9 @@ def test_duration_to_number(data):
     t0, t1 = data.draw(windows(axis))
     duration = t1 - t0
     result = utils.duration_to_number(duration)
-    if isinstance(duration, timedelta):
+    if isinstance(duration, Decimal):
+        assert result == Fraction(duration)
+    elif is_timedelta(duration):
         assert close(result, exact(duration))
     else:
         assert result == duration
@@ -1270,10 +1306,10 @@ def test_time_midpoint(data):
     middle = utils.time_midpoint(t0, t1)
     t0, t1, middle = real(t0), real(t1), real(middle)
     assert t0 <= middle <= t1
-    if isinstance(t1 - t0, timedelta):
+    if is_timedelta(t1 - t0):
         # half a microsecond (or nanosecond) is rounded
         step = Fraction(1, 10**6)
-        if isinstance(t0, pd.Timestamp):
+        if isinstance(t0, pd.Timestamp | np.datetime64):
             step = Fraction(1, 10**9)
         difference = exact(middle - t0) - exact(t1 - t0) / 2
         assert abs(difference) <= step / 2
@@ -1283,6 +1319,12 @@ def test_time_midpoint(data):
         assert abs(number(middle) - expected) <= math.ulp(t1)
     else:
         assert middle == (number(t0) + number(t1)) / 2
+
+
+def is_timedelta(duration):
+    """A timedelta, or a numpy timedelta64."""
+    kind = getattr(getattr(duration, "dtype", None), "kind", None)
+    return isinstance(duration, timedelta) or kind == "m"
 
 
 # -- calendar ---------------------------------------------------------------

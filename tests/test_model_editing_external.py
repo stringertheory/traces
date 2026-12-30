@@ -11,6 +11,7 @@ import math
 import pickle
 import warnings
 import zoneinfo
+from decimal import Decimal
 from fractions import Fraction
 
 import numpy as np
@@ -629,6 +630,7 @@ def test_numpy_nanoseconds_without_warning():
 # -- text -------------------------------------------------------------------
 
 NAMES = {
+    "Decimal": Decimal,
     "Fraction": Fraction,
     "Timestamp": pd.Timestamp,
     "datetime": datetime,

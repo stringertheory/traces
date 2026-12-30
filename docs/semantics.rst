@@ -32,8 +32,10 @@ everything else are ordinary values (see `UNKNOWN, None and NaN`_).
 Two measurements never share a time; the last one written wins.
 
 * **Times** can be anything totally ordered. Calculations that need
-  durations also need subtraction: int, float, ``Fraction``, ``datetime``
-  (naive or aware) and pandas ``Timestamp`` all work. A value that can't
+  durations also need subtraction: int, float, ``Fraction``, ``Decimal``,
+  ``datetime`` (naive or aware), pandas ``Timestamp`` and numpy
+  ``datetime64`` all work. A number of seconds added to a ``datetime64``
+  is rounded to the nanosecond. A value that can't
   be compared with itself can't be ordered, so using one as a time raises,
   also when looking up a value: ``None``, complex numbers and ``pd.NA``
   raise ``TypeError``, and ``NaN`` and ``NaT`` (for which ``t <= t`` is

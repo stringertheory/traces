@@ -19,6 +19,7 @@ import datetime
 import math
 import os
 from dataclasses import dataclass
+from decimal import Decimal
 from fractions import Fraction
 from typing import Any
 from zoneinfo import ZoneInfo
@@ -180,6 +181,11 @@ AXES = {
         [Fraction(0), Fraction(-1, 3), Fraction(10**20, 7)],
         [Fraction(1, 3), Fraction(5, 7), Fraction(2)],
     ),
+    "Decimal": _axis(
+        "Decimal",
+        [Decimal(0), Decimal("-2.5"), Decimal("1e6")],
+        [Decimal("0.1"), Decimal(1), Decimal("0.3")],
+    ),
     "mixed number": _axis(
         "mixed number", [Fraction(0), Fraction(-3)], [Fraction(1, 2)]
     ).map(lambda a: Axis(a.name, a.base, a.unit, _mixed_number)),
@@ -224,6 +230,22 @@ AXES = {
         [pd.Timestamp(1700000000000000001), pd.Timestamp(0)],
         [pd.Timedelta(n, unit="ns") for n in (2, 7, 1001, 10**9 + 1)],
     ),
+    # what you get from .values of a column of datetimes
+    "datetime64": _axis(
+        "datetime64",
+        [np.datetime64(moment, "us") for moment in MOMENTS],
+        [np.timedelta64(delta, "us") for delta in TIMEDELTAS],
+    ),
+    "nanosecond datetime64": _axis(
+        "nanosecond datetime64",
+        [np.datetime64(1700000000000000001, "ns"), np.datetime64(0, "ns")],
+        [np.timedelta64(n, "ns") for n in (2, 7, 1001, 10**9 + 1)],
+    ),
+    "day datetime64": _axis(
+        "day datetime64",
+        [np.datetime64("2020-02-27"), np.datetime64("2020-12-26")],
+        [np.timedelta64(n, "D") for n in (1, 2, 7)],
+    ),
 }
 
 NUMBER_AXES = (
@@ -234,6 +256,7 @@ NUMBER_AXES = (
     "decimal float",
     "large float",
     "Fraction",
+    "Decimal",
     "mixed number",
 )
 DATETIME_AXES = (
@@ -245,7 +268,9 @@ DATETIME_AXES = (
 )
 TIMESTAMP_AXES = ("Timestamp", "utc Timestamp", "nanosecond Timestamp")
 CALENDAR_AXES = DATETIME_AXES + TIMESTAMP_AXES
-ALL_AXES = NUMBER_AXES + CALENDAR_AXES
+# not datetimes, but the methods that use the calendar take them
+DATETIME64_AXES = ("datetime64", "nanosecond datetime64", "day datetime64")
+ALL_AXES = NUMBER_AXES + CALENDAR_AXES + DATETIME64_AXES
 # These can have times in the hour that is repeated.
 ZONE_AXES = ("America/New_York", "America/Sao_Paulo", "Australia/Lord_Howe")
 # These know their UTC offset, so arithmetic and order are in real time.

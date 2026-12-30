@@ -1,5 +1,6 @@
 import calendar
 import datetime
+import decimal
 import itertools
 import math
 import numbers
@@ -9,8 +10,16 @@ from .infinity import inf
 
 
 def plain(value):
-    """Convert a numpy number to a Python one, which can't overflow."""
-    if hasattr(value, "dtype") and getattr(value, "ndim", None) == 0:
+    """Convert a numpy number to a Python one, which can't overflow. A
+    datetime64 or timedelta64 stays as it is, because it could become a
+    date, a datetime or an int, depending on its unit.
+
+    """
+    dtype = getattr(value, "dtype", None)
+    if (
+        getattr(dtype, "kind", "mM") not in "mM"
+        and getattr(value, "ndim", None) == 0
+    ):
         return value.item()
     return value
 
@@ -174,6 +183,15 @@ def duration_to_number(duration, units="seconds"):
     TODO: allow for multiple types of units.
 
     """
+    if is_numpy_timedelta(duration):
+        # numpy counts a timedelta64 as an integer in its own units
+        return float(numpy_seconds(duration))
+    if isinstance(duration, decimal.Decimal):
+        if not duration.is_finite():
+            msg = "Can't convert infinite duration to number"
+            raise ValueError(msg)
+        # exact, and unlike a Decimal it can be mixed with floats
+        return Fraction(duration)
     if isinstance(duration, numbers.Integral | numbers.Real):
         if isinstance(duration, float) and math.isinf(duration):
             msg = "Can't convert infinite duration to number"
@@ -196,9 +214,66 @@ def duration_to_number(duration, units="seconds"):
         raise TypeError(msg)
 
 
+def is_numpy_datetime(time):
+    return getattr(getattr(time, "dtype", None), "kind", None) == "M"
+
+
+def is_numpy_timedelta(duration):
+    return getattr(getattr(duration, "dtype", None), "kind", None) == "m"
+
+
+def _numpy_unit(value):
+    """The unit of a datetime64 or timedelta64, like "D" or "ns"."""
+    return str(value.dtype).partition("[")[2].removesuffix("]")
+
+
+def _nanoseconds_per(timedelta64, unit):
+    """How many nanoseconds there are in one `unit`, or None for years
+    and months, which have no fixed length.
+
+    """
+    try:
+        return int(timedelta64(1, unit) / timedelta64(1, "ns"))
+    except (TypeError, ValueError):
+        return None
+
+
+def numpy_seconds(duration):
+    """The exact number of seconds in a timedelta64, as a Fraction. In
+    Python's integers, because 300 years overflow nanoseconds in numpy.
+
+    """
+    per_unit = _nanoseconds_per(type(duration), _numpy_unit(duration))
+    if per_unit is None:
+        msg = f"{duration} has no fixed length in seconds"
+        raise ValueError(msg)
+    return Fraction(int(duration.astype("int64")) * per_unit, 10**9)
+
+
+def numpy_duration(seconds, time):
+    """A timedelta64 of exactly `seconds` to add to the datetime64 `time`:
+    in the unit of `time` if it's a whole number of them, so that the
+    result keeps the unit, and otherwise in seconds or nanoseconds.
+
+    """
+    timedelta64 = type(time - time)
+    # to the nanosecond, which is as fine as datetime64s usually go, and
+    # because a float is a little off: 2e-6 is 2.0000000000000002e-06
+    nanoseconds = round(Fraction(seconds) * 10**9)
+    unit = _numpy_unit(time)
+    per_unit = _nanoseconds_per(timedelta64, unit)
+    if per_unit and nanoseconds % per_unit == 0:
+        return timedelta64(nanoseconds // per_unit, unit)
+    if nanoseconds % 10**9 == 0:
+        return timedelta64(nanoseconds // 10**9, "s")
+    return timedelta64(nanoseconds, "ns")
+
+
 def time_midpoint(t0, t1):
     """Return the midpoint between two time values."""
     duration = t1 - t0
+    if is_numpy_datetime(t0):
+        return t0 + numpy_duration(numpy_seconds(duration) / 2, t0)
     if real_time(t0) is not t0:
         middle = time_midpoint(real_time(t0), real_time(t1))
         return to_zone(middle, t0.tzinfo)
@@ -391,8 +466,40 @@ def datetime_range(start_dt, end_dt, unit, n_units=1, inclusive_end=False):
         current = datetime_shift(start_dt, unit, n_steps * n_units)
 
 
+def numpy_to_datetime(time, round_up=False):
+    """A datetime64 as a datetime, which only has microseconds."""
+    result = time.astype("datetime64[us]")
+    if round_up and result < time:
+        result += type(time - time)(1, "us")
+    return result.item()
+
+
+def datetime_to_numpy(value, like):
+    """A datetime as a datetime64 in the unit of `like`, if it fits in
+    it, and otherwise in seconds, which every bin edge fits in.
+
+    """
+    result = type(like)(value, _numpy_unit(like))
+    if numpy_to_datetime(result) != value:
+        result = type(like)(value, "s")
+    return result
+
+
 def bin_edges(first, end, unit, n_units):
     """The start of each bin until `end`, and the end of the last one."""
+    if is_numpy_datetime(first):
+        # the calendar is in datetime
+        edges = bin_edges(
+            numpy_to_datetime(first),
+            numpy_to_datetime(end, round_up=True),
+            unit,
+            n_units,
+        )
+        result = [datetime_to_numpy(edge, first) for edge in edges]
+        if any(edge.dtype != first.dtype for edge in result):
+            # all in one unit
+            result = [type(first)(edge, "s") for edge in edges]
+        return result
     is_date = not isinstance(first, datetime.datetime)
     end = real_time(end)
     edges = [first]
@@ -471,7 +578,13 @@ def datetime_floor(value, unit="days", n_units=1):
 
 
 def floor_same_type(value, unit, n_units=1):
-    """Like datetime_floor, but the result for a date is a date."""
+    """Like datetime_floor, but the result for a date is a date, and for
+    a datetime64 a datetime64.
+
+    """
+    if is_numpy_datetime(value):
+        floored = floor_same_type(numpy_to_datetime(value), unit, n_units)
+        return datetime_to_numpy(floored, value)
     floored = datetime_floor(value, unit, n_units)
     return floored.date() if type(value) is datetime.date else floored
 

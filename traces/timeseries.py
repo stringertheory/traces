@@ -8,6 +8,7 @@ http://en.wikipedia.org/wiki/Unevenly_spaced_time_series
 import bisect
 import csv
 import datetime
+import decimal
 import itertools
 import numbers
 import operator
@@ -209,8 +210,17 @@ def _as_duration(value, time):
         if not isinstance(value, datetime.timedelta):
             return datetime.timedelta(seconds=float(value))
         return utils.fine(value)
+    if utils.is_numpy_datetime(time):
+        return _as_numpy_duration(value, time)
+    if isinstance(time, decimal.Decimal) and isinstance(value, decimal.Decimal):
+        return value
 
     value = utils.duration_to_number(value)
+    if isinstance(time, decimal.Decimal):
+        if isinstance(value, Fraction):
+            return decimal.Decimal(value.numerator) / value.denominator
+        # repr, because Decimal(0.1) is 0.1000000000000000055511151231257827
+        return decimal.Decimal(repr(value))
     if isinstance(time, numbers.Integral) and isinstance(value, float):
         # adding a float to a large integer loses the last digits
         if value.is_integer():
@@ -218,6 +228,41 @@ def _as_duration(value, time):
         if abs(time) >= 2**50:
             return Fraction(value)
     return value
+
+
+def _half(window, start):
+    """Half of a window, to be added to times like `start`."""
+    if utils.is_numpy_datetime(start):
+        # numpy rounds half a timedelta64 to its unit
+        return utils.numpy_duration(utils.numpy_seconds(window) / 2, start)
+    if isinstance(window, numbers.Real):
+        # stay exact when the times are too large for a float
+        half = Fraction(utils.plain(window)) / 2
+        is_float = isinstance(start, float) and abs(start) >= 2**50
+        if half.denominator == 1 and not is_float:
+            # faster, and exact unless a float is this large
+            return int(half)
+        return half
+    return window / 2
+
+
+def _as_numpy_duration(value, time):
+    """numpy adds a number to a datetime64 in the datetime64's own unit,
+    which could be days or nanoseconds, so make it a timedelta64.
+
+    """
+    if utils.is_numpy_timedelta(value):
+        return value
+    return utils.numpy_duration(utils.duration_to_number(value), time)
+
+
+def _iso_format(time):
+    """A datetime as text, and any other time as it is."""
+    if utils.is_numpy_datetime(time):
+        return str(time)  # also ISO 8601
+    if hasattr(time, "isoformat"):
+        return time.isoformat()
+    return time
 
 
 def _minus(a, b):
@@ -395,6 +440,9 @@ class TimeSeries:
             return UNKNOWN
         if type(v0) not in (int, float) or type(v1) not in (int, float):
             v0, v1 = utils.plain(v0), utils.plain(v1)
+        if isinstance(t, decimal.Decimal):
+            # from Decimal times; exact, and it can be mixed with floats
+            t = Fraction(t)
         return v0 + t * (v1 - v0)
 
     # Whether arithmetic with the times is known to be in real time.
@@ -1208,15 +1256,22 @@ class TimeSeries:
         """
         step = _as_duration(sampling_period, start)
         is_date = isinstance(start, datetime.date)
-        is_number = not isinstance(sampling_period, datetime.timedelta)
+        is_numpy = utils.is_numpy_datetime(start)
+        is_number = not isinstance(
+            sampling_period, datetime.timedelta
+        ) and not utils.is_numpy_timedelta(sampling_period)
+        is_rounded = is_number and (
+            (is_date and step.total_seconds() != sampling_period)
+            or (
+                is_numpy
+                and utils.numpy_seconds(step)
+                != Fraction(utils.plain(sampling_period))
+            )
+        )
         if (
             not isinstance(step, float)
             and not isinstance(start, float)
-            and not (
-                is_date
-                and is_number
-                and step.total_seconds() != sampling_period
-            )
+            and not is_rounded
         ):
             # these can be added up without rounding errors
             time = start
@@ -1227,8 +1282,9 @@ class TimeSeries:
 
         # multiply instead of adding up, because rounding errors would add
         # up too: ten steps of 0.1 have to get to 1.0
-        if is_date:
-            # round to microseconds only after multiplying
+        if is_date or is_numpy:
+            # round to microseconds (nanoseconds for a datetime64) only
+            # after multiplying
             times = (
                 start + _as_duration(n * sampling_period, start)
                 for n in itertools.count()
@@ -1432,7 +1488,10 @@ class TimeSeries:
                 # clocks change, and the offsets can be different
                 first, last = first.tz_convert("UTC"), last.tz_convert("UTC")
             idx = pd.date_range(
-                first, last, freq=sampling_period, inclusive="both"
+                first,
+                last,
+                freq=pd.Timedelta(sampling_period),  # also a timedelta64
+                inclusive="both",
             )
             if zone is not None:
                 idx = idx.tz_convert(zone)
@@ -1545,14 +1604,7 @@ class TimeSeries:
 
         window = _as_duration(window_size, start)
         if placement == "center":
-            before = window / 2
-            if isinstance(window, numbers.Real):
-                # stay exact when the times are too large for a float
-                before = Fraction(utils.plain(window)) / 2
-                is_float = isinstance(start, float) and abs(start) >= 2**50
-                if before.denominator == 1 and not is_float:
-                    # faster, and exact unless a float is this large
-                    before = int(before)
+            before = _half(window, start)
         else:
             before = 0 * window if placement == "left" else window
         _check_whole_days(start, window, before)
@@ -2375,9 +2427,7 @@ class TimeSeries:
 
         # Set default transformations if not specified
         if time_transform is None:
-            time_transform = lambda t: (
-                t.isoformat() if hasattr(t, "isoformat") else t
-            )
+            time_transform = _iso_format
         if value_transform is None:
             value_transform = lambda v: v
 
@@ -2964,7 +3014,23 @@ def _slice_in_real_time(domain, start, end):
     return result
 
 
+def _with_numpy_times(build, start, end, *args):
+    """The mask that `build` makes for datetimes, at datetime64 times."""
+    mask = build(
+        utils.numpy_to_datetime(start),
+        utils.numpy_to_datetime(end, round_up=True),
+        *args,
+    )
+    result = TimeSeries(
+        ((utils.datetime_to_numpy(t, start), v) for t, v in mask.items()),
+        default=mask.default,
+    )
+    return _slice_in_real_time(result, start, end)
+
+
 def hour_of_day(start, end, hour):
+    if utils.is_numpy_datetime(start):
+        return _with_numpy_times(hour_of_day, start, end, hour)
     if type(end) is datetime.date:
         msg = "dates have no hours, use datetimes instead"
         raise ValueError(msg)
@@ -2983,6 +3049,8 @@ def hour_of_day(start, end, hour):
 
 
 def day_of_week(start, end, weekday):
+    if utils.is_numpy_datetime(start):
+        return _with_numpy_times(day_of_week, start, end, weekday)
     # allow weekday name or number
     number = utils.weekday_number(weekday)
 

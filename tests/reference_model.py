@@ -22,7 +22,9 @@ def plain(value):
     """The same as an ordinary Python number if it's a numpy number, because
     those wrap around when they get too large.
     """
-    return value.item() if hasattr(value, "dtype") else value
+    if getattr(getattr(value, "dtype", None), "kind", "mM") in "mM":
+        return value  # its .item() is a date, a datetime or an int
+    return value.item()
 
 
 def exact(duration):
@@ -31,6 +33,10 @@ def exact(duration):
     if isinstance(duration, datetime.timedelta):
         microseconds = duration // datetime.timedelta(microseconds=1)
         return Fraction(microseconds, 10**6) + Fraction(nanoseconds or 0, 10**9)
+    if getattr(getattr(duration, "dtype", None), "kind", None) == "m":
+        # a numpy timedelta64
+        nanoseconds = duration.astype("timedelta64[ns]").astype("int64")
+        return Fraction(int(nanoseconds), 10**9)
     return Fraction(plain(duration))
 
 

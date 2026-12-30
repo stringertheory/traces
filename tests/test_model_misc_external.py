@@ -283,7 +283,7 @@ def test_equals(data, similar):
 
 def as_floats(values):
     """What a line should have as coordinates."""
-    if any(isinstance(v, datetime.datetime) for v in values):
+    if any(isinstance(v, datetime.datetime | np.datetime64) for v in values):
         return matplotlib.dates.date2num(values)
     return [np.nan if v is UNKNOWN else float(v) for v in values]
 

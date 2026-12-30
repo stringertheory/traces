@@ -109,6 +109,11 @@ reasons are in `docs/principles.md`.
 - `mean` and `distribution` counted time at the wrong value for large integer
   times, such as nanoseconds since 1970.
 - `datetime_floor` to weeks could return a later date.
+- numpy `datetime64` times work everywhere `datetime`s do. A number of seconds
+  was added in the `datetime64`'s own unit, so `sample(60)` of nanosecond times
+  went 60 nanoseconds at a time, and calculations over time, the calendar
+  methods and `to_json` failed for some or all units.
+- `Decimal` times work in calculations over time, like `Fraction` times.
 - `moving_average` of large float times could round the end of a window.
 - `sample_interval` with `"max"` or `"min"` used the value before the interval.
 - `sample` ignored its mask, and a mask by itself had to be equal to `True`.
