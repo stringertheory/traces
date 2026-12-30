@@ -505,5 +505,6 @@ unreleased work in pull request #298:
 - `bin` returns a plain `dict`, and takes the size of the bins as one
   argument (`"6 hours"`) or a list of their edges. Counts that don't
   divide the next larger unit evenly raise.
+- `bin` gives the distribution in each bin, without `transform`.
 - `rebin` and `bin(smaller=...)` are removed: `bin` takes one pass over
   the data, so adding up smaller bins doesn't save much.

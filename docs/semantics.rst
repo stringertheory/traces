@@ -221,7 +221,8 @@ The reductions:
   ``include_start`` and on the right if ``include_end``. ``normalized``
   divides by the number of measurements.
 * ``bin(size, start, end)`` divides time in bins, and returns a ``dict``
-  from the start of each bin to its result, in time order, from the bin
+  from the start of each bin to its distribution (with
+  ``normalized=False``), in time order, from the bin
   that ``start`` is in to the one that ``end`` is in. For dates and
   datetimes, ``size`` is a unit of the calendar with a count, like
   ``"6 hours"`` or ``"3mo"``, and the bins start at

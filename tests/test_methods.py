@@ -332,10 +332,15 @@ def test_bin_sizes_that_raise(text, match):
 
 def test_bin_of_numbers_and_edges():
     ts = traces.TimeSeries({0: 1, 15: 2, 27: 3}, default=0)
-    by_width = ts.bin(10, 3, 30, transform="mean")
-    assert by_width == {0: 1, 10: 1.5, 20: 2.3}
-    by_edges = ts.bin([0, 5, 20, 30], transform="n_points")
+    by_width = ts.bin(10, 3, 30)
+    assert {start: h.mean() for start, h in by_width.items()} == {
+        0: 1,
+        10: 1.5,
+        20: 2.3,
+    }
+    by_edges = ts.bin([0, 5, 20, 30])
     assert list(by_edges) == [0, 5, 20]
+    assert by_edges[5].total() == 15
 
 
 @pytest.mark.parametrize(

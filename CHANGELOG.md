@@ -64,6 +64,10 @@ reasons are in `docs/principles.md`.
   edges. A count has to divide the next larger unit evenly, like 15 minutes or 6
   hours; others, like 2 days or 5 months, raise. They gave bins that depended
   on where they started.
+- `bin(transform=...)` is removed: `bin` gives the distribution in each bin,
+  and the mean or another statistic comes from it, like
+  `{start: h.mean() for start, h in bins.items()}`. For the number of
+  measurements in each bin, use `n_points` with each bin's start and end.
 - `bin(smaller=...)` and `TimeSeries.rebin`, its undocumented helper, are
   removed. `bin` takes one pass over the data, however many bins there are, so
   adding up smaller bins only saved that one pass. Histograms add up with `+`.

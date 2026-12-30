@@ -1719,11 +1719,10 @@ class TimeSeries:
         start=None,
         end=None,
         mask=None,
-        transform="distribution",
         unknown="raise",
     ):
-        """Divide the time between `start` and `end` in bins, and calculate
-        something for each.
+        """The distribution of the value in each bin of time, from `start`
+        to `end`: how long the value was each value.
 
         Args:
 
@@ -1754,16 +1753,15 @@ class TimeSeries:
                 the mask is truthy. Without `start` or `end`, the bins go
                 from where the mask first counts to where it last does.
 
-            transform (str): Name of the method to use for each bin:
-                "distribution" (default), "n_points" or "mean".
-
             unknown: What to do with time at which the value is UNKNOWN,
                 as for `distribution`.
 
         Returns:
 
-            A dict from the start of each bin to its result, in time
-            order.
+            A dict from the start of each bin to its distribution, a
+            :obj:`Histogram` of the time at each value, in time order. For
+            the mean or another statistic of each bin, use the Histogram:
+            `{start: h.mean() for start, h in ts.bin("day", s, e).items()}`.
 
         """
         edges = _given_edges(bins)
@@ -1798,24 +1796,16 @@ class TimeSeries:
         if edges is None:
             edges = _edges_of_size(bins, utils.to_zone(start, zone), end)
 
-        function = ts._bin_function(transform, mask, unknown)
         return {
-            bin_start: function(
-                utils.real_time(bin_start), utils.real_time(bin_end)
+            bin_start: ts.distribution(
+                utils.real_time(bin_start),
+                utils.real_time(bin_end),
+                mask=mask,
+                normalized=False,
+                unknown=unknown,
             )
             for bin_start, bin_end in utils.pairwise(edges)
         }
-
-    def _bin_function(self, transform, mask, unknown):
-        """The calculation for each bin, from its start to its end."""
-        function = getattr(self, transform)
-        kwargs = {"mask": mask}
-        if transform != "mean":
-            # the mean has no total to normalize by
-            kwargs["normalized"] = False
-        if transform != "n_points":
-            kwargs["unknown"] = unknown
-        return lambda start, end: function(start, end, **kwargs)
 
     def mean(
         self,

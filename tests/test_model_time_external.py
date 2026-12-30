@@ -947,32 +947,23 @@ def as_text(size):
     return f"{n_units} {unit}"
 
 
-def expected_bins(model, bins, start, end, mask, transform, unknown):
-    """What `bin` gives for each of the bins in `bins`."""
-    result = []
-    for b0, b1 in bins:
-        arguments = (max(start, b0), min(end, b1), mask)
-        if transform == "n_points":
-            result.append(model.n_points(*arguments))
-        else:
-            rows = model.weights(*arguments, unknown=unknown)
-            if transform == "mean":
-                rows = weighted_mean(rows)
-            result.append(rows)
-    return result
+def expected_bins(model, bins, start, end, mask, unknown):
+    """The (value, time) rows of the distribution in each of `bins`."""
+    return [
+        model.weights(max(start, b0), min(end, b1), mask, unknown=unknown)
+        for b0, b1 in bins
+    ]
 
 
-def check_bins(axis, calculate, model, window, mask, size, transform, unknown):
+def check_bins(axis, calculate, model, window, mask, size, unknown):
     """Compare the result of `bin`."""
     start, end = window
     bins = bins_of(axis, start, end, *size)
-    check_bins_in(
-        axis, calculate, model, window, mask, bins, transform, unknown
-    )
+    check_bins_in(axis, calculate, model, window, mask, bins, unknown)
 
 
 def check_bins_in(
-    axis, calculate, model, window, mask, bins, transform, unknown, keys=None
+    axis, calculate, model, window, mask, bins, unknown, keys=None
 ):
     """Compare the result of `bin` with these (start, end) bins, and with
     `keys` as the starts if given.
@@ -980,7 +971,7 @@ def check_bins_in(
     start, end = window
     expected = expected_or_refused(
         lambda: expected_bins(
-            model, bins, real(start), real(end), mask, transform, unknown
+            model, bins, real(start), real(end), mask, unknown
         )
     )
     if is_refused(expected, calculate):
@@ -994,15 +985,8 @@ def check_bins_in(
         if getattr(b0, "tzinfo", None) is not None:
             clock = b0.replace(tzinfo=None, fold=0)
             assert clock == show_clock(axis, start, real(b0))
-    if transform == "mean":
-        scale = largest([model.default, *(v for _, v in model.points)])
     for value, rows in zip(result.values(), expected, strict=True):
-        if transform == "distribution":
-            assert same_histogram(value, add_up(rows))
-        elif transform == "mean":
-            assert close(value, rows, scale)
-        else:
-            assert value == rows
+        assert same_histogram(value, add_up(rows))
 
 
 BIN_AXES = (
@@ -1020,9 +1004,7 @@ def test_bin(data):
     time between start and end where the mask is truthy.
     """
     axis = data.draw(axes(BIN_AXES))
-    transform = data.draw(st.sampled_from(["distribution", "mean", "n_points"]))
-    values = numbers(unknown=True) if transform == "mean" else any_values()
-    ts, model = data.draw(pairs(axis, values))
+    ts, model = data.draw(pairs(axis, any_values()))
     window = data.draw(windows(axis))
     mask, mask_model = data.draw(optional_masks(axis))
     unknown = data.draw(st.sampled_from(UNKNOWN_OPTIONS))
@@ -1035,14 +1017,12 @@ def test_bin(data):
             as_text(size),
             *window,
             mask=mask,
-            transform=transform,
             unknown=unknown,
         ),
         model,
         window,
         mask_model,
         size,
-        transform,
         unknown,
     )
     if mask is None:
@@ -1061,11 +1041,9 @@ def test_bin(data):
     first, last = stretches[0][0], stretches[-1][1]
     if any(t is None or infinity.is_infinite(t) for t in (first, last)):
         with pytest.raises(ValueError, match="infinite"):
-            ts.bin(
-                as_text(size), mask=mask, transform=transform, unknown=unknown
-            )
+            ts.bin(as_text(size), mask=mask, unknown=unknown)
         return
-    options = {"mask": mask, "transform": transform, "unknown": unknown}
+    options = {"mask": mask, "unknown": unknown}
     try:
         expected = ts.bin(as_text(size), first, last, **options)
     except ValueError:
@@ -1095,18 +1073,14 @@ def test_bin_of_no_time(data):
 def test_bin_of_numbers(data):
     """For number times, bins of a width are at whole multiples of it."""
     axis = data.draw(axes(NUMBER_AXES))
-    transform = data.draw(st.sampled_from(["distribution", "mean", "n_points"]))
-    values = numbers(unknown=True) if transform == "mean" else any_values()
-    ts, model = data.draw(pairs(axis, values))
+    ts, model = data.draw(pairs(axis, any_values()))
     start, end = data.draw(windows(axis))
     mask, mask_model = data.draw(optional_masks(axis))
     unknown = data.draw(st.sampled_from(UNKNOWN_OPTIONS))
     width = axis.duration(data.draw(st.integers(1, 5)))
 
     def calculate():
-        return ts.bin(
-            width, start, end, mask=mask, transform=transform, unknown=unknown
-        )
+        return ts.bin(width, start, end, mask=mask, unknown=unknown)
 
     try:
         starts = list(calculate())
@@ -1128,7 +1102,6 @@ def test_bin_of_numbers(data):
         (start, end),
         mask_model,
         bins,
-        transform,
         unknown,
     )
 
@@ -1137,9 +1110,7 @@ def test_bin_of_numbers(data):
 def test_bin_with_edges(data):
     """Bins from each of the edges to the next, which give start and end."""
     axis = data.draw(axes([*BIN_AXES, *NUMBER_AXES]))
-    transform = data.draw(st.sampled_from(["distribution", "mean", "n_points"]))
-    values = numbers(unknown=True) if transform == "mean" else any_values()
-    ts, model = data.draw(pairs(axis, values))
+    ts, model = data.draw(pairs(axis, any_values()))
     ticks_ = data.draw(st.sets(st.integers(-3, 15), min_size=2, max_size=6))
     edges = [axis.time(t) for t in sorted(ticks_)]
     # equal by the clock counts as no time at all
@@ -1154,12 +1125,11 @@ def test_bin_with_edges(data):
     bins = [(real(a), real(b)) for a, b in itertools.pairwise(edges)]
     check_bins_in(
         axis,
-        lambda: ts.bin(edges, mask=mask, transform=transform, unknown=unknown),
+        lambda: ts.bin(edges, mask=mask, unknown=unknown),
         model,
         (edges[0], edges[-1]),
         mask_model,
         bins,
-        transform,
         unknown,
         keys=edges[:-1],
     )
