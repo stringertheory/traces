@@ -51,23 +51,17 @@ def _order_error(time):
     """
     if isinstance(time, set | frozenset):
         error = TypeError
-        reason = "sets are only partly ordered, so they can't be sorted"
     else:
         try:
             if time <= time:
                 return None
         except (TypeError, ValueError):
             error = TypeError
-            reason = (
-                "it can't be compared with itself, so it can't be before or "
-                "after any other time"
-            )
         else:
             error = ValueError
-            reason = "it isn't before or after any time, not even itself"
-    msg = f"{time!r} can't be a time: {reason}."
+    msg = f"{time!r} can't be a time; it isn't orderable"
     if time is None:
-        msg += " (As start or end, None means no limit.)"
+        msg += " (as start or end, None means no limit)"
     return error(msg)
 
 
