@@ -95,6 +95,25 @@ def _same_value(x, y, tolerance=None):
         return False
 
 
+def _merge_unknown_option(operation, unknown, default):
+    """The `unknown` option of `merge`, which like `default` is only for
+    the operation.
+    """
+    if operation is None and default is not NotGiven:
+        msg = "merge(default=...) is only for the operation"
+        raise TypeError(msg)
+    if unknown is NotGiven:
+        return "propagate"
+    if operation is None:
+        msg = (
+            "merge(unknown=...) is only for the operation; without one, "
+            "each list has UNKNOWN where the value of a series is unknown"
+        )
+        raise TypeError(msg)
+    _check_unknown_option(unknown)
+    return unknown
+
+
 def _same_values(a, b):
     """Whether two lists of values say the same thing, value by value."""
     return all(_same_value(x, y) for x, y in zip(a, b, strict=True))
@@ -2126,7 +2145,14 @@ class TimeSeries:
             yield previous_t, list(state)
 
     @classmethod
-    def merge(cls, ts_list, compact=False, operation=None, unknown=NotGiven):
+    def merge(
+        cls,
+        ts_list,
+        compact=False,
+        operation=None,
+        unknown=NotGiven,
+        default=NotGiven,
+    ):
         """A TimeSeries whose value at each time is the list of the values
         of the series in `ts_list` at that time, or `operation` of that
         list. That includes the default. It has a measurement at each time
@@ -2147,6 +2173,10 @@ class TimeSeries:
                 Without `operation`, each list has UNKNOWN where the value
                 of a series is unknown.
 
+            default (optional): Only with `operation`, the default of the
+                result, instead of `operation` of the defaults, which then
+                isn't called. Like `map(..., default=...)`.
+
             >>> a = TimeSeries({0: 1, 5: UNKNOWN})
             >>> b = TimeSeries({0: 2, 3: 4})
             >>> TimeSeries.merge([a, b], operation=sum)
@@ -2155,15 +2185,7 @@ class TimeSeries:
             TimeSeries({0: 3, 3: 5, 5: 4})
 
         """
-        if unknown is NotGiven:
-            unknown = "propagate"
-        elif operation is None:
-            msg = (
-                "merge(unknown=...) is only for the operation; without one, "
-                "each list has UNKNOWN where the value of a series is unknown"
-            )
-            raise TypeError(msg)
-        _check_unknown_option(unknown)
+        unknown = _merge_unknown_option(operation, unknown, default)
         # this goes through the list twice, so make sure that's possible
         ts_list = list(ts_list)
 
@@ -2189,7 +2211,8 @@ class TimeSeries:
                 return UNKNOWN
             return _call(operation, known, known)
 
-        default = combine([ts.default for ts in ts_list])
+        if default is NotGiven:
+            default = combine([ts.default for ts in ts_list])
 
         data = {}
         previous = default
@@ -2565,12 +2588,14 @@ class TimeSeries:
             result.compact()
         return result
 
-    def _unary(self, function, compact=False):
+    def _unary(self, function, default=NotGiven, compact=False):
         # with only the one value, so that an error isn't blamed on None
         one = _carry_unknown(function)
-        return self._operation(None, lambda x, _: one(x), compact=compact)
+        return self._operation(
+            None, lambda x, _: one(x), default=default, compact=compact
+        )
 
-    def map(self, function, compact=False):
+    def map(self, function, default=NotGiven, compact=False):
         """A new TimeSeries whose value at each time is `function` of the
         value at that time, the default included. The times stay the
         same.
@@ -2585,11 +2610,19 @@ class TimeSeries:
 
         Args:
 
+            default (optional): The default of the result, instead of
+                `function` of the default, which then isn't called. Like
+                `operation(..., default=...)`.
+
+                >>> ts = TimeSeries({0: 2, 5: 4}, default=0)
+                >>> ts.map(lambda x: 1 / x, default=UNKNOWN)
+                TimeSeries({0: 0.5, 5: 0.25})
+
             compact (bool): If True, leave out measurements that only
-                repeat the value before them.
+                repeat the value before them, starting with the default.
 
         """
-        return self._unary(function, compact=compact)
+        return self._unary(function, default=default, compact=compact)
 
     def to_bool(self, default=NotGiven, compact=False):
         """The truth value of the value at each time. UNKNOWN stays

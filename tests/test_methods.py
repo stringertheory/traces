@@ -469,3 +469,39 @@ def test_distribution_has_no_linear_interpolation():
     ts = traces.TimeSeries({0: 0, 10: 10})
     with pytest.raises(TypeError):
         ts.distribution(0, 10, interpolate="linear")
+
+
+def test_map_with_a_default():
+    """The function isn't called for the default if one is given."""
+    ts = traces.TimeSeries({0: 2, 5: 4}, default=0)
+    with pytest.raises(ZeroDivisionError):
+        ts.map(lambda x: 1 / x)
+    for default in (traces.UNKNOWN, None, 1):
+        result = ts.map(lambda x: 1 / x, default=default)
+        assert result.default is default
+        assert list(result.items()) == [(0, 0.5), (5, 0.25)]
+    # compact compares the first measurement with the chosen default
+    assert len(ts.map(lambda x: 1 / x, default=0.5, compact=True)) == 1
+    assert traces.TimeSeries().map(str, default="x").default == "x"
+
+
+def test_merge_with_a_default():
+    """A ratio of two series that's not defined before either has a
+    measurement, but is after.
+    """
+    a = traces.TimeSeries({1: 2, 3: 0}, default=0)
+    b = traces.TimeSeries({2: 4}, default=0)
+    with pytest.raises(ZeroDivisionError):
+        traces.TimeSeries.merge([a, b], operation=lambda v: v[1] / v[0])
+    ratio = traces.TimeSeries.merge(
+        [a, b], operation=lambda v: v[0] / (v[1] or 1), default=traces.UNKNOWN
+    )
+    assert ratio.default is traces.UNKNOWN
+    assert list(ratio.items()) == [(1, 2), (2, 0.5), (3, 0)]
+    # a zero later still raises
+    with pytest.raises(ZeroDivisionError):
+        traces.TimeSeries.merge(
+            [a, b], operation=lambda v: v[1] / v[0], default=traces.UNKNOWN
+        )
+    with pytest.raises(TypeError, match="only for the operation"):
+        traces.TimeSeries.merge([a, b], default=0)

@@ -150,7 +150,9 @@ calling ``operation``, ``unknown="exclude"`` calls it with the values that
 are known (``UNKNOWN`` if none is), and ``unknown="raise"`` raises.
 ``unknown`` is only for the operation: without one, each list has
 ``UNKNOWN`` where an input's value is unknown, and ``unknown=`` raises
-``TypeError``.
+``TypeError``. ``default=`` (also only with an operation) is the default
+of the result, and then ``operation`` isn't called for the defaults; the
+same holds for ``map(function, default=...)`` and ``operation``.
 
 ``iter_merge`` yields ``(time, list)`` at each time any input has a
 measurement, and ``iter_merge_transitions`` yields ``(time, index,

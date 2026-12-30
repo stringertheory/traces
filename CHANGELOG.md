@@ -124,7 +124,9 @@ reasons are in `docs/principles.md`.
   start of its bin, with the same sizes and edges as `ts.bin`, so
   `ts.distribution(start, end).bin(10)` bins by value.
 - `ts.map(function)` applies a function to the value at each time, the default
-  included (#170).
+  included (#170). `map(function, default=x)` uses `x` as the default instead,
+  without calling the function for it, like `operation`, and so does
+  `merge(..., operation=f, default=x)` (#304).
 - `ts.iter_transitions(start, end)` yields `(time, previous value, value)` for
   each change, and `rising_edges` and `falling_edges` the ones where the value
   goes up or down.

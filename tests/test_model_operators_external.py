@@ -404,13 +404,20 @@ def test_map(data, compact):
     function = data.draw(
         st.sampled_from([str, bool, repr, lambda v: v * 2, lambda v: -v])
     )
-    assert_operation(
+    result = assert_operation(
         lambda: a.map(function, compact=compact),
         unless_unknown(function),
         [model],
         axis,
         compact=compact,
     )
+    if result is None or compact:
+        return
+    # an explicit default replaces only the default
+    default = data.draw(ANY_VALUE)
+    replaced = a.map(function, default=default)
+    assert same_items(replaced.items(), result.items())
+    assert same(replaced.default, default)
 
 
 # -- operation and to_bool ---------------------------------------------------
