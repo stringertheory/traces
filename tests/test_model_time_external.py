@@ -5,6 +5,7 @@ The rules are in ``docs/semantics.rst``, the model is in
 """
 
 import datetime
+import itertools
 import math
 import operator
 from datetime import timedelta
@@ -916,6 +917,18 @@ def test_sample_interval_with_different_offsets():
 # -- bins -------------------------------------------------------------------
 
 
+# the counts of each unit that divide the next larger one evenly
+EVEN_COUNTS = {
+    "years": range(1, 9),
+    "months": (1, 2, 3, 4, 6, 12),
+    "weeks": (1,),
+    "days": (1,),
+    "hours": (1, 2, 3, 4, 6, 8, 12, 24),
+    "minutes": (1, 2, 3, 4, 5, 6, 10, 12, 15, 20, 30, 60),
+    "seconds": (1, 2, 3, 4, 5, 6, 10, 12, 15, 20, 30, 60),
+}
+
+
 @st.composite
 def bin_sizes(draw, axis, start, end, limit=30):
     """A (unit, n_units) that gives only a few bins."""
@@ -923,9 +936,15 @@ def bin_sizes(draw, axis, start, end, limit=30):
     units = UNITS[:4] if axis.name == "date" else UNITS
     units = [u for u in units if seconds / SECONDS[u] < 8 * limit]
     unit = draw(st.sampled_from(units))
-    n_units = draw(st.integers(1, 8))
+    n_units = draw(st.sampled_from(EVEN_COUNTS[unit]))
     assume(seconds / SECONDS[unit] / n_units < limit)
     return unit, n_units
+
+
+def as_text(size):
+    """The bin size as `bin` takes it, like "6 hours"."""
+    unit, n_units = size
+    return f"{n_units} {unit}"
 
 
 def expected_bins(model, bins, start, end, mask, transform, unknown):
@@ -947,6 +966,18 @@ def check_bins(axis, calculate, model, window, mask, size, transform, unknown):
     """Compare the result of `bin`."""
     start, end = window
     bins = bins_of(axis, start, end, *size)
+    check_bins_in(
+        axis, calculate, model, window, mask, bins, transform, unknown
+    )
+
+
+def check_bins_in(
+    axis, calculate, model, window, mask, bins, transform, unknown, keys=None
+):
+    """Compare the result of `bin` with these (start, end) bins, and with
+    `keys` as the starts if given.
+    """
+    start, end = window
     expected = expected_or_refused(
         lambda: expected_bins(
             model, bins, real(start), real(end), mask, transform, unknown
@@ -956,8 +987,10 @@ def check_bins(axis, calculate, model, window, mask, size, transform, unknown):
         return
     result = calculate()
     assert [real(b) for b in result] == [b0 for b0, _ in bins]
-    # still in the time zone of `start`
-    for b0 in result:
+    if keys is not None:
+        assert list(result) == keys
+    # still in the time zone of `start`, if bin worked out the edges
+    for b0 in result if keys is None else ():
         if getattr(b0, "tzinfo", None) is not None:
             clock = b0.replace(tzinfo=None, fold=0)
             assert clock == show_clock(axis, start, real(b0))
@@ -999,7 +1032,11 @@ def test_bin(data):
     check_bins(
         axis,
         lambda: ts.bin(
-            *size, *window, mask=mask, transform=transform, unknown=unknown
+            as_text(size),
+            *window,
+            mask=mask,
+            transform=transform,
+            unknown=unknown,
         ),
         model,
         window,
@@ -1019,21 +1056,23 @@ def test_bin(data):
         if value is UNKNOWN or value
     ]
     if not stretches:
-        assert len(ts.bin(size[0], mask=mask)) == 0
+        assert len(ts.bin(as_text(size), mask=mask)) == 0
         return
     first, last = stretches[0][0], stretches[-1][1]
     if any(t is None or infinity.is_infinite(t) for t in (first, last)):
         with pytest.raises(ValueError, match="infinite"):
-            ts.bin(*size, mask=mask, transform=transform, unknown=unknown)
+            ts.bin(
+                as_text(size), mask=mask, transform=transform, unknown=unknown
+            )
         return
     options = {"mask": mask, "transform": transform, "unknown": unknown}
     try:
-        expected = ts.bin(*size, first, last, **options)
+        expected = ts.bin(as_text(size), first, last, **options)
     except ValueError:
         with pytest.raises(ValueError):
-            ts.bin(*size, **options)
+            ts.bin(as_text(size), **options)
         return
-    assert same_bins(ts.bin(*size, **options), expected)
+    assert same_bins(ts.bin(as_text(size), **options), expected)
 
 
 def same_bins(a, b):
@@ -1050,6 +1089,80 @@ def test_bin_of_no_time(data):
     ts, _ = data.draw(pairs(axis, numbers()))
     time = axis.time(data.draw(st.integers(-3, 15)))
     assert list(ts.bin("days", start=time, end=time)) == []
+
+
+@given(st.data())
+def test_bin_of_numbers(data):
+    """For number times, bins of a width are at whole multiples of it."""
+    axis = data.draw(axes(NUMBER_AXES))
+    transform = data.draw(st.sampled_from(["distribution", "mean", "n_points"]))
+    values = numbers(unknown=True) if transform == "mean" else any_values()
+    ts, model = data.draw(pairs(axis, values))
+    start, end = data.draw(windows(axis))
+    mask, mask_model = data.draw(optional_masks(axis))
+    unknown = data.draw(st.sampled_from(UNKNOWN_OPTIONS))
+    width = axis.duration(data.draw(st.integers(1, 5)))
+
+    def calculate():
+        return ts.bin(
+            width, start, end, mask=mask, transform=transform, unknown=unknown
+        )
+
+    try:
+        starts = list(calculate())
+    except ValueError:
+        # only to find what the model expects for any bins
+        edges = [start, end]
+    else:
+        # the bins are the multiples of the width that start and end are in
+        k = round(exact(starts[0]) / exact(width))
+        assert starts == [(k + i) * width for i in range(len(starts))]
+        edges = [*starts, (k + len(starts)) * width]
+        assert edges[0] <= start < edges[1]
+        assert edges[-2] < end <= edges[-1]
+    bins = list(itertools.pairwise(edges))
+    check_bins_in(
+        axis,
+        calculate,
+        model,
+        (start, end),
+        mask_model,
+        bins,
+        transform,
+        unknown,
+    )
+
+
+@given(st.data())
+def test_bin_with_edges(data):
+    """Bins from each of the edges to the next, which give start and end."""
+    axis = data.draw(axes([*BIN_AXES, *NUMBER_AXES]))
+    transform = data.draw(st.sampled_from(["distribution", "mean", "n_points"]))
+    values = numbers(unknown=True) if transform == "mean" else any_values()
+    ts, model = data.draw(pairs(axis, values))
+    ticks_ = data.draw(st.sets(st.integers(-3, 15), min_size=2, max_size=6))
+    edges = [axis.time(t) for t in sorted(ticks_)]
+    # equal by the clock counts as no time at all
+    assume(all(real(a) < real(b) for a, b in itertools.pairwise(edges)))
+    mask, mask_model = data.draw(optional_masks(axis))
+    unknown = data.draw(st.sampled_from(UNKNOWN_OPTIONS))
+    if len(set(edges[:-1])) < len(edges) - 1:
+        # the same by the clock, in the hour that is repeated
+        with pytest.raises(ValueError, match="same time by the clock"):
+            ts.bin(edges)
+        return
+    bins = [(real(a), real(b)) for a, b in itertools.pairwise(edges)]
+    check_bins_in(
+        axis,
+        lambda: ts.bin(edges, mask=mask, transform=transform, unknown=unknown),
+        model,
+        (edges[0], edges[-1]),
+        mask_model,
+        bins,
+        transform,
+        unknown,
+        keys=edges[:-1],
+    )
 
 
 # -- hour of the day and day of the week ------------------------------------

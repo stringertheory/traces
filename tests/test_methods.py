@@ -1,5 +1,6 @@
 import datetime
 import functools
+from zoneinfo import ZoneInfo
 
 import pytest
 
@@ -285,6 +286,92 @@ def test_bin():
     )
     total = sum(histogram.total() for histogram in binned.values())
     assert total == pytest.approx(masked_time.total_seconds())
+
+
+@pytest.mark.parametrize(
+    ("text", "size"),
+    [
+        ("5min", ("minutes", 5)),
+        ("5minutes", ("minutes", 5)),
+        ("2 hr", ("hours", 2)),
+        ("2 hours", ("hours", 2)),
+        ("2hr", ("hours", 2)),
+        ("hour", ("hours", 1)),
+        ("Day", ("days", 1)),
+        ("3mo", ("months", 3)),
+        ("q", ("months", 3)),
+        ("2 quarters", ("months", 6)),
+        ("10 years", ("years", 10)),
+        (" 15 s ", ("seconds", 15)),
+    ],
+)
+def test_bin_sizes(text, size):
+    assert traces.utils.parse_bin_size(text) == size
+
+
+@pytest.mark.parametrize(
+    ("text", "match"),
+    [
+        ("m", "minutes or months"),
+        ("2m", "minutes or months"),
+        ("0 hours", "at least 1"),
+        ("2.5 hours", "isn't a bin size"),
+        ("fortnight", "isn't a bin size"),
+        ("7min", "evenly"),
+        ("5 hours", "evenly"),
+        ("2 days", "evenly"),
+        ("2 weeks", "evenly"),
+        ("5 months", "evenly"),
+        ("3 quarters", "evenly"),
+    ],
+)
+def test_bin_sizes_that_raise(text, match):
+    with pytest.raises(ValueError, match=match):
+        traces.utils.parse_bin_size(text)
+
+
+def test_bin_of_numbers_and_edges():
+    ts = traces.TimeSeries({0: 1, 15: 2, 27: 3}, default=0)
+    by_width = ts.bin(10, 3, 30, transform="mean")
+    assert by_width == {0: 1, 10: 1.5, 20: 2.3}
+    by_edges = ts.bin([0, 5, 20, 30], transform="n_points")
+    assert list(by_edges) == [0, 5, 20]
+
+
+@pytest.mark.parametrize(
+    ("call", "error"),
+    [
+        (lambda ts: ts.bin([0, 10], 0, 10), TypeError),
+        (lambda ts: ts.bin([0, 5, 5]), ValueError),
+        (lambda ts: ts.bin(0, 0, 10), ValueError),
+        (lambda ts: ts.bin(-1, 0, 10), ValueError),
+        (lambda ts: ts.bin(True, 0, 10), TypeError),
+        (lambda ts: ts.bin("days", 0, 10), TypeError),
+        (lambda ts: ts.bin(object(), 0, 10), TypeError),
+    ],
+)
+def test_bin_arguments_that_raise(call, error):
+    with pytest.raises(error):
+        call(traces.TimeSeries({0: 1}, default=0))
+
+
+def test_bin_edges_that_are_the_same_by_the_clock():
+    """1:00 before and after the clocks go back are both 1:00."""
+    zone = ZoneInfo("America/New_York")
+    first = datetime.datetime(2020, 11, 1, 1, tzinfo=zone)
+    second = first.replace(fold=1)
+    ts = traces.TimeSeries(default=0)
+    with pytest.raises(ValueError, match="same time by the clock"):
+        ts.bin([first, second, second + datetime.timedelta(hours=1)])
+
+
+def test_bin_of_datetimes_takes_a_unit():
+    ts = traces.TimeSeries(default=0)
+    start = datetime.datetime(2024, 1, 1)
+    end = datetime.datetime(2024, 1, 2)
+    for size in (6, datetime.timedelta(hours=6)):
+        with pytest.raises(TypeError, match="6 hours"):
+            ts.bin(size, start, end)
 
 
 def test_npoints():

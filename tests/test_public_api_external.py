@@ -256,6 +256,8 @@ COVERED = {
     "unknown.Unknown.__repr__": "misc::test_unknown",
     # utils
     "utils.bin_edges": "time::test_bin",
+    "utils.parse_bin_size": "time::test_bin",
+    "utils.divides_evenly": "time::test_bin",
     "utils.check_ordered": "misc::test_check_ordered",
     "utils.check_time": "misc::test_check_ordered",
     "utils.convert_args_to_list": "misc::test_convert_args_to_list",

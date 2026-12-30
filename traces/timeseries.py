@@ -9,6 +9,7 @@ import csv
 import datetime
 import decimal
 import itertools
+import math
 import numbers
 import operator
 import re
@@ -243,6 +244,91 @@ def _half(window, start):
             return int(half)
         return half
     return window / 2
+
+
+def _is_calendar_time(time):
+    return isinstance(time, datetime.date) or utils.is_numpy_datetime(time)
+
+
+def _given_edges(bins):
+    """The edges of the bins, or None if `bins` is a size."""
+    if isinstance(bins, str | numbers.Number | datetime.timedelta):
+        return None
+    if utils.is_numpy_timedelta(bins):
+        return None
+    try:
+        edges = list(bins)
+    except TypeError:
+        msg = f"{bins!r} isn't a size of bins or a list of their edges"
+        raise TypeError(msg) from None
+    for before, after in utils.pairwise(edges):
+        if not utils.real_time(before) < utils.real_time(after):
+            msg = (
+                "the edges of the bins have to increase, but "
+                f"{before!r} is followed by {after!r}"
+            )
+            raise ValueError(msg)
+    # the starts are the keys of the result
+    by_clock = {}
+    for edge in edges[:-1]:
+        if edge in by_clock:
+            msg = (
+                f"{by_clock[edge]!r} and {edge!r} are the same time by the "
+                "clock, so they can't both start a bin"
+            )
+            raise ValueError(msg)
+        by_clock[edge] = edge
+    return edges
+
+
+def _edges_of_size(size, start, end):
+    """The edges of bins of `size`, from the one that `start` is in to the
+    one that `end` is in.
+
+    """
+    calendar = _is_calendar_time(start)
+    if isinstance(size, str):
+        if not calendar:
+            msg = (
+                f"a size like {size!r} is for dates and datetimes; for "
+                "number times, use a number as the size of the bins"
+            )
+            raise TypeError(msg)
+        unit, n_units = utils.parse_bin_size(size)
+        first = utils.floor_same_type(start, unit=unit, n_units=n_units)
+        return utils.bin_edges(first, end, unit, n_units)
+    if isinstance(size, bool) or not isinstance(size, numbers.Number):
+        msg = (
+            f"{size!r} isn't a size of bins; use a unit like '6 hours' for "
+            "dates and datetimes, or a number for number times"
+        )
+        raise TypeError(msg)
+    if calendar or utils.is_numpy_timedelta(size):
+        msg = (
+            "for dates and datetimes, the size of the bins is a unit like "
+            f"'6 hours', not {size!r}"
+        )
+        raise TypeError(msg)
+    width = _as_duration(size, start)
+    if not 0 < width < float("inf"):
+        msg = f"the size of the bins has to be above 0, got {size!r}"
+        raise ValueError(msg)
+    if isinstance(start, numbers.Rational) and isinstance(
+        width, numbers.Rational
+    ):
+        k = start // width
+    else:
+        k = math.floor(start / width)
+    # by rounding, k can be one off either way
+    if k * width > start:
+        k -= 1
+    elif (k + 1) * width <= start:
+        k += 1
+    edges = [k * width]
+    while edges[-1] < end:
+        k += 1
+        edges.append(k * width)
+    return edges
 
 
 def _as_numpy_duration(value, time):
@@ -1642,8 +1728,7 @@ class TimeSeries:
 
     def bin(
         self,
-        unit,
-        n_units=1,
+        bins,
         start=None,
         end=None,
         mask=None,
@@ -1655,18 +1740,28 @@ class TimeSeries:
 
         Args:
 
-            unit (str): "years", "months", "weeks", "days", "hours",
-                "minutes" or "seconds".
+            bins: The size of the bins, or a list of their edges.
 
-            n_units (int): Number of units in each bin. The first bin
-                starts at `start`, rounded down with
-                `utils.datetime_floor`.
+                - For dates and datetimes, a size is a unit of the
+                  calendar, with a count if it's more than one, like
+                  "day", "15min", "6 hours", "3mo" or "year". Units are
+                  seconds, minutes, hours, days, weeks, months, quarters
+                  and years, and they can be written in full or as "s",
+                  "min", "h", "d", "w", "mo", "q" and "y". The count has
+                  to divide the next larger unit evenly, like 15 minutes
+                  or 6 hours, so that the bins don't depend on where they
+                  start.
+                - For number times, a size is a number: bins of that
+                  width, at whole multiples of it.
+                - A list of edges, like `[0, 10, 50]`, gives the bins from
+                  each edge to the next. Then `start` and `end` aren't
+                  needed: they're the first and last edge.
 
             start, end: Time before `start` and from `end` on isn't
                 counted, so that the first and last bins can be partial
-                ones. Both are needed, unless the mask gives them: to use
-                the time from the first to the last measurement,
-                `**ts.measured_span()`.
+                ones. The first bin is the one that `start` is in. Both are
+                needed, unless the mask gives them: to use the time from
+                the first to the last measurement, `**ts.measured_span()`.
 
             mask (:obj:`TimeSeries`, optional): Only count the time when
                 the mask is truthy. Without `start` or `end`, the bins go
@@ -1684,7 +1779,15 @@ class TimeSeries:
             order.
 
         """
-        if mask is not None and (start is None or end is None):
+        edges = _given_edges(bins)
+        if edges is not None:
+            if start is not None or end is not None:
+                msg = "bin takes the edges of the bins, or start and end"
+                raise TypeError(msg)
+            if len(edges) < 2:
+                return {}
+            start, end = edges[0], edges[-1]
+        elif mask is not None and (start is None or end is None):
             # the bins go from where the mask first counts to where it last
             # does, which is finite or there's no answer
             counted = list(self._stretches(-infinity.inf, infinity.inf, mask))
@@ -1692,7 +1795,7 @@ class TimeSeries:
                 return {}
             start = counted[0][0] if start is None else start
             end = counted[-1][1] if end is None else end
-        self._check_finite_span("bin", start, end, "ts.bin(unit, {})")
+        self._check_finite_span("bin", start, end, "ts.bin(size, {})")
         if utils.real_time(start) == utils.real_time(end):
             return {}
 
@@ -1705,26 +1808,27 @@ class TimeSeries:
         span = TimeSeries({start: True, end: False}, default=False)
         mask = span if mask is None else mask._in_real_time() & span
 
-        function = getattr(ts, transform)
+        if edges is None:
+            edges = _edges_of_size(bins, utils.to_zone(start, zone), end)
+
+        function = ts._bin_function(transform, mask, unknown)
+        return {
+            bin_start: function(
+                utils.real_time(bin_start), utils.real_time(bin_end)
+            )
+            for bin_start, bin_end in utils.pairwise(edges)
+        }
+
+    def _bin_function(self, transform, mask, unknown):
+        """The calculation for each bin, from its start to its end."""
+        function = getattr(self, transform)
         kwargs = {"mask": mask}
         if transform != "mean":
             # the mean has no total to normalize by
             kwargs["normalized"] = False
         if transform != "n_points":
             kwargs["unknown"] = unknown
-
-        first = utils.floor_same_type(
-            utils.to_zone(start, zone), unit=unit, n_units=n_units
-        )
-        bins = utils.bin_edges(first, end, unit, n_units)
-
-        result = {}
-        for bin_start, bin_end in utils.pairwise(bins):
-            result[bin_start] = function(
-                utils.real_time(bin_start), utils.real_time(bin_end), **kwargs
-            )
-
-        return result
+        return lambda start, end: function(start, end, **kwargs)
 
     def mean(
         self,

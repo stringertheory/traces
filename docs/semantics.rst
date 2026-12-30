@@ -220,10 +220,21 @@ The reductions:
   stretch of truthy mask is one interval, closed on the left if
   ``include_start`` and on the right if ``include_end``. ``normalized``
   divides by the number of measurements.
-* ``bin(unit, n_units)`` divides ``[floor(start), end)`` in bins of
-  ``n_units`` calendar units each, starting at
-  ``datetime_floor(start, unit, n_units)``, and returns a ``dict`` from the
-  start of each bin to its result, in time order. Without
+* ``bin(size, start, end)`` divides time in bins, and returns a ``dict``
+  from the start of each bin to its result, in time order, from the bin
+  that ``start`` is in to the one that ``end`` is in. For dates and
+  datetimes, ``size`` is a unit of the calendar with a count, like
+  ``"6 hours"`` or ``"3mo"``, and the bins start at
+  ``datetime_floor(start, unit, count)``. The count has to divide the next
+  larger unit evenly (15 minutes, 6 hours, 3 months; days and weeks only
+  one at a time; any number of years), so that the bins are the same
+  whatever ``start`` is. A bare ``"m"`` raises, because it could be minutes
+  or months. For number times, ``size`` is a number and the bins are at
+  its whole multiples. ``bin(edges)`` with a list of increasing times gives
+  the bins from each edge to the next, and then ``start`` and ``end``
+  raise ``TypeError``. Two edges that start bins and are the same by the
+  clock, in the hour that is repeated, raise ``ValueError``, because they
+  would be the same key. Without
   ``start`` or ``end``, the mask gives them: the bins go from where it
   first counts to where it last does. Time outside ``[start, end)`` is not
   counted. The last bin is kept even if ``end`` cuts it short. Days, weeks,

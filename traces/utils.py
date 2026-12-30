@@ -4,6 +4,7 @@ import decimal
 import itertools
 import math
 import numbers
+import re
 from fractions import Fraction
 
 from .infinity import inf
@@ -479,6 +480,85 @@ def datetime_to_numpy(value, like):
     return result
 
 
+# every way to write each unit of a bin size
+_UNIT_NAMES = {
+    "seconds": ("s", "sec", "secs", "second", "seconds"),
+    "minutes": ("min", "mins", "minute", "minutes"),
+    "hours": ("h", "hr", "hrs", "hour", "hours"),
+    "days": ("d", "day", "days"),
+    "weeks": ("w", "wk", "wks", "week", "weeks"),
+    "months": ("mo", "mon", "mons", "month", "months"),
+    "quarters": ("q", "qtr", "qtrs", "quarter", "quarters"),
+    "years": ("y", "yr", "yrs", "year", "years"),
+}
+_UNITS = {name: unit for unit, names in _UNIT_NAMES.items() for name in names}
+
+# the counts that divide the next larger unit evenly, so that the bins are
+# the same whatever time they start from; any number of years is fine
+_EVEN_COUNTS = {
+    "seconds": (1, 2, 3, 4, 5, 6, 10, 12, 15, 20, 30, 60),
+    "minutes": (1, 2, 3, 4, 5, 6, 10, 12, 15, 20, 30, 60),
+    "hours": (1, 2, 3, 4, 6, 8, 12, 24),
+    "days": (1,),
+    "weeks": (1,),
+    "months": (1, 2, 3, 4, 6, 12),
+    "quarters": (1, 2, 4),
+}
+_LARGER = {
+    "seconds": "minute",
+    "minutes": "hour",
+    "hours": "day",
+    "days": "month",
+    "weeks": "year",
+    "months": "year",
+    "quarters": "year",
+}
+
+
+def divides_evenly(unit, n_units):
+    """Whether `n_units` of `unit` divide the next larger unit evenly."""
+    return unit == "years" or n_units in _EVEN_COUNTS.get(unit, ())
+
+
+def parse_bin_size(text):
+    """The (unit, count) of a bin size like "15min", "2 hours" or "month".
+
+    The count has to divide the next larger unit evenly: 15 minutes or 6
+    hours, but not 7 minutes or 2 days, which would give different bins
+    for different start times.
+
+    """
+    match = re.fullmatch(r"\s*(\d*)\s*([A-Za-z]+)\s*", text)
+    name = match.group(2).lower() if match else None
+    if name == "m":
+        msg = f"{text!r} could be minutes or months; use 'min' or 'mo'"
+        raise ValueError(msg)
+    if name not in _UNITS:
+        msg = (
+            f"{text!r} isn't a bin size; use a unit like 'hours', '15min' "
+            "or '3 months', or pass the edges of the bins"
+        )
+        raise ValueError(msg)
+    unit = _UNITS[name]
+    count = int(match.group(1)) if match.group(1) else 1
+    if count < 1:
+        msg = f"{text!r} isn't a bin size; the count has to be at least 1"
+        raise ValueError(msg)
+    if not divides_evenly(unit, count):
+        counts = ", ".join(str(c) for c in _EVEN_COUNTS[unit])
+        larger = _LARGER[unit]
+        article = "an" if larger == "hour" else "a"
+        msg = (
+            f"{text!r} doesn't divide {article} {larger} evenly, so the bins "
+            f"would depend on where they start; use a count of {counts}, "
+            "or pass the edges of the bins"
+        )
+        raise ValueError(msg)
+    if unit == "quarters":
+        return "months", 3 * count
+    return unit, count
+
+
 def bin_edges(first, end, unit, n_units):
     """The start of each bin until `end`, and the end of the last one."""
     if is_numpy_datetime(first):
@@ -501,9 +581,14 @@ def bin_edges(first, end, unit, n_units):
     while real_time(edges[-1]) < end:
         n_steps += 1
         edge = datetime_shift(first, unit, n_steps * n_units)
-        if not is_date and unit not in ("hours", "minutes", "seconds"):
-            # the first might not be at midnight, if that was skipped
-            edge = floor_datetime(edge, unit)
+        # the first might be later than its bin's start by the clock, if
+        # that was skipped; times that know their offset step hours,
+        # minutes and seconds in real time
+        by_clock = unit not in ("hours", "minutes", "seconds")
+        by_clock = by_clock or not _knows_offset(edge)
+        if not is_date and by_clock:
+            even = divides_evenly(unit, n_units)
+            edge = floor_datetime(edge, unit, n_units if even else 1)
         # clock times that were skipped are all at the same time
         if real_time(edge) > real_time(edges[-1]):
             edges.append(edge)

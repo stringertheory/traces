@@ -68,7 +68,7 @@ def test_infinite_boundaries_raise(end):
         lambda: ts.mean(0, end),
         lambda: ts.moving_average(1, start=0, end=end),
         lambda: TimeSeries({D(2020, 1, 1): 1}).bin("days", D(2020, 1, 1), end),
-        lambda: TimeSeries(default=1).bin("days", 1, -inf, D(2024, 1, 1)),
+        lambda: TimeSeries(default=1).bin("days", -inf, D(2024, 1, 1)),
     ):
         with pytest.raises(ValueError):
             call()
@@ -202,3 +202,41 @@ def test_unary_error_does_not_blame_none():
     with pytest.raises(TypeError) as error:
         -TimeSeries({0: "a"})
     assert "None" not in str(error.value)
+
+
+def test_bins_do_not_depend_on_start():
+    """With a count that doesn't divide the next larger unit evenly, the
+    first bin started at a rounded start but later bins didn't, so the same
+    day was in a different bin depending on `start`. Those counts raise.
+    """
+    ts = TimeSeries(default=1)
+    with pytest.raises(ValueError, match="evenly"):
+        ts.bin("2 days", D(2024, 1, 27), D(2024, 2, 4))
+    with pytest.raises(ValueError, match="evenly"):
+        ts.bin("5 months", D(2024, 1, 1), D(2025, 4, 1))
+    # counts that divide evenly give the same bins from any start
+    from_january = ts.bin("3 months", D(2024, 1, 1), D(2025, 1, 1))
+    from_march = ts.bin("3 months", D(2024, 3, 15), D(2025, 1, 1))
+    assert list(from_march) == list(from_january)
+
+
+def test_two_hour_bins_after_the_clocks_skip_an_hour():
+    """In New York, 2am was skipped on 2020-03-08, so the bin from 2am
+    starts at 3am, and the next bins started at 5am and 7am.
+    """
+    zone = ZoneInfo("America/New_York")
+    ts = TimeSeries(default=1)
+    bins = ts.bin(
+        "2 hours",
+        D(2020, 3, 8, 3, 9, tzinfo=zone),
+        D(2020, 3, 8, 8, tzinfo=zone),
+    )
+    assert [t.hour for t in bins] == [3, 4, 6]
+
+
+def test_bins_of_a_float_width_start_with_the_bin_of_start():
+    """By rounding, the first bin was the one before that of start."""
+    start = -3 * 0.1
+    bins = TimeSeries(default=1).bin(0.1, start, 0)
+    assert len(bins) == 3
+    assert next(iter(bins)) <= start

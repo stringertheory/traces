@@ -59,6 +59,11 @@ reasons are in `docs/principles.md`.
 - `bin()` keeps the last bin if the data ends in the middle of it.
 - `bin()` returns a plain `dict` from the start of each bin to its result, in
   time order, instead of the internal `SortedDict`.
+- `bin()` takes the size of the bins as one argument, like `"day"`, `"15min"`,
+  `"6 hours"` or `"3mo"`, instead of `unit` and `n_units`, or a list of the bin
+  edges. A count has to divide the next larger unit evenly, like 15 minutes or 6
+  hours; others, like 2 days or 5 months, raise. They gave bins that depended
+  on where they started.
 - `bin(smaller=...)` and `TimeSeries.rebin`, its undocumented helper, are
   removed. `bin` takes one pass over the data, however many bins there are, so
   adding up smaller bins only saved that one pass. Histograms add up with `+`.
@@ -103,11 +108,14 @@ reasons are in `docs/principles.md`.
   a part of the time.
 - `+ - * / // % **` with a series or constant on either side, `-ts`, `+ts` and
   `abs(ts)` (#282, #283, #284).
-- `bin()` by months and years, and by several days or weeks.
+- `bin()` by months, quarters and years, with a number as the size for number
+  times, and with a list of edges for bins of any size.
 - Time zones in `datetime_floor`, `bin` and `distribution_by_*`.
 
 ### Fixed
 
+- `bin()` by several hours, minutes or seconds after the clocks skip a time:
+  the next bins started at odd hours, like 5am and 7am for 2-hour bins.
 - `mean`, `distribution` and `Histogram` took time that grew with the square of
   the number of different values: 1.7 s for a `mean` over 100,000 measured
   floats, now 0.3 s.
