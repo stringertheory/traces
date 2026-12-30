@@ -221,9 +221,14 @@ class Model:
     def mean(self, *args, **kwargs):
         return weighted_mean(self.weights(*args, **kwargs))
 
-    def all(self, start=None, end=None, unknown="raise", stop=False):
+    def all(self, start=None, end=None, unknown="raise", stop=False, mask=None):
         """Whether the value is truthy at all times; `any` if `stop`."""
-        values = [v for _, _, v in self.periods(start, end)]
+        values = []
+        for s0, s1, counts in self.counted(start, end, mask):
+            if counts is UNKNOWN:
+                values.append(UNKNOWN)
+            else:
+                values += [v for _, _, v in self.periods(s0, s1)]
         if unknown == "exclude":
             values = [v for v in values if v is not UNKNOWN]
         if unknown == "raise" and UNKNOWN in values:
@@ -233,8 +238,8 @@ class Model:
             return stop
         return UNKNOWN if UNKNOWN in values else not stop
 
-    def any(self, start=None, end=None, unknown="raise"):
-        return self.all(start, end, unknown, stop=True)
+    def any(self, start=None, end=None, unknown="raise", mask=None):
+        return self.all(start, end, unknown, stop=True, mask=mask)
 
     def n_points(
         self,
@@ -275,15 +280,16 @@ class Model:
                     time = s1
         return result
 
-    def unknown_intervals(self, start=None, end=None):
+    def unknown_intervals(self, start=None, end=None, mask=None):
         result = []
-        for t0, t1, value in self.periods(start, end):
-            if value is not UNKNOWN:
-                continue
-            if result and result[-1][1] == t0:
-                result[-1] = (result[-1][0], t1)
-            else:
-                result.append((t0, t1))
+        for s0, s1 in self.known_stretches(start, end, mask):
+            for t0, t1, value in self.periods(s0, s1):
+                if value is not UNKNOWN:
+                    continue
+                if result and result[-1][1] == t0:
+                    result[-1] = (result[-1][0], t1)
+                else:
+                    result.append((t0, t1))
         return result
 
 

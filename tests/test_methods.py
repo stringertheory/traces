@@ -505,3 +505,31 @@ def test_merge_with_a_default():
         )
     with pytest.raises(TypeError, match="only for the operation"):
         traces.TimeSeries.merge([a, b], default=0)
+
+
+def test_mask_on_all_any_equals_and_unknown_intervals():
+    occupied = traces.TimeSeries(
+        {1: True, 3: False, 5: True, 7: False}, default=False
+    )
+    alarm = traces.TimeSeries({0: False, 4: True, 5: False})
+    assert alarm.any(mask=occupied) is False
+    assert (~alarm).all(mask=occupied) is True
+    off = traces.TimeSeries(default=False)
+    assert alarm.equals(off, mask=occupied) is True
+    assert alarm.equals(off, 0, 10) is False
+    assert traces.TimeSeries().unknown_intervals(mask=occupied) == [
+        (1, 3),
+        (5, 7),
+    ]
+    # no time selected
+    never = traces.TimeSeries(default=False)
+    assert alarm.all(mask=never) is True
+    assert alarm.any(mask=never) is False
+    # a repeated truthy measurement doesn't split an interval
+    repeated = traces.TimeSeries({1: True, 2: True, 3: False}, default=False)
+    assert traces.TimeSeries().unknown_intervals(mask=repeated) == [(1, 3)]
+    # a mask that isn't known
+    with pytest.raises(ValueError, match="mask"):
+        alarm.equals(
+            off, 0, 10, mask=traces.TimeSeries({0: True, 5: traces.UNKNOWN})
+        )

@@ -207,7 +207,12 @@ The reductions:
 * ``all`` and ``any`` are whether the value is truthy at all times or at
   some time. They have an answer over infinite time. With
   ``unknown="propagate"``, ``UNKNOWN`` only matters if the answer depends
-  on it, as for ``&`` and ``|``.
+  on it, as for ``&`` and ``|``. With a ``mask`` that counts no time,
+  ``all`` is ``True`` and ``any`` is ``False``, like ``all([])`` and
+  ``any([])``.
+* ``equals`` and ``unknown_intervals`` take a ``mask`` too, and only look
+  at the time at which it's truthy. A mask that is ``UNKNOWN`` anywhere in
+  the range raises ``ValueError``, as for ``n_points``.
 * With ``interpolate="linear"`` the value is on the straight line between
   the measurements before and after. At the time of a measurement it is
   that measurement, and after the last one it stays the same. Next to an

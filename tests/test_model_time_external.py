@@ -443,20 +443,59 @@ def test_all_and_any(data):
     axis = data.draw(axes(ORDERED_AXES))
     ts, model = data.draw(pairs(axis, any_values()))
     window = data.draw(windows(axis, optional=True))
+    mask, mask_model = data.draw(optional_masks(axis))
     unknown = data.draw(st.sampled_from(UNKNOWN_OPTIONS))
     start, end = resolve(*window)
     for name in ("all", "any"):
 
         def calculate(name=name):
-            return getattr(ts, name)(*window, unknown=unknown)
+            return getattr(ts, name)(*window, unknown=unknown, mask=mask)
 
         if is_backwards(calculate, start, end):
             return
         expected = expected_or_refused(
-            lambda name=name: getattr(model, name)(start, end, unknown)
+            lambda name=name: getattr(model, name)(
+                start, end, unknown, mask=mask_model
+            )
         )
         if not is_refused(expected, calculate):
             assert calculate() is expected
+
+
+@given(st.data())
+def test_equals_with_a_mask(data):
+    """Two series are equal where the mask is truthy if they have the same
+    value at every time in those stretches; a mask that's UNKNOWN raises.
+    """
+    axis = data.draw(axes(ORDERED_AXES))
+    a, a_model = data.draw(pairs(axis, st.sampled_from([0, 1, UNKNOWN])))
+    b, b_model = data.draw(pairs(axis, st.sampled_from([0, 1, UNKNOWN])))
+    window = data.draw(windows(axis, optional=True))
+    mask, mask_model = data.draw(optional_masks(axis))
+    start, end = resolve(*window)
+
+    def value(model, time):
+        return model.default if time is None else model.at(time)
+
+    def expected():
+        for s0, s1 in a_model.known_stretches(start, end, mask_model):
+            times = {s0} | {
+                t
+                for m in (a_model, b_model)
+                for t in m.times()
+                if (s0 is None or t > s0) and (s1 is None or t < s1)
+            }
+            if not all(
+                same(value(a_model, t), value(b_model, t)) for t in times
+            ):
+                return False
+        return True
+
+    result = expected_or_refused(expected)
+    if is_refused(result, lambda: a.equals(b, *window, mask=mask)):
+        return
+    assert a.equals(b, *window, mask=mask) is result
+    assert b.equals(a, *window, mask=mask) is result
 
 
 @given(st.data())
@@ -481,13 +520,21 @@ def test_measured_span(data):
 
 @given(st.data())
 def test_unknown_intervals_and_is_known(data):
-    """Where the value is UNKNOWN, and a series of whether it's known."""
+    """Where the value is UNKNOWN, and a series of whether it's known.
+    With a mask, only where it's truthy; a mask that's UNKNOWN raises.
+    """
     axis = data.draw(axes(ORDERED_AXES))
     ts, model = data.draw(pairs(axis, numbers(unknown=True)))
     window = data.draw(windows(axis, optional=True))
+    mask, mask_model = data.draw(optional_masks(axis))
     start, end = resolve(*window)
-    result = [(bound(a), bound(b)) for a, b in ts.unknown_intervals(*window)]
-    assert result == model.unknown_intervals(start, end)
+    expected = expected_or_refused(
+        lambda: model.unknown_intervals(start, end, mask_model)
+    )
+    if is_refused(expected, lambda: ts.unknown_intervals(*window, mask=mask)):
+        return
+    result = ts.unknown_intervals(*window, mask=mask)
+    assert [(bound(a), bound(b)) for a, b in result] == expected
     known = ts.is_known()
     assert known.default is (model.default is not UNKNOWN)
     assert [v for _, v in known] == [v is not UNKNOWN for _, v in model.points]

@@ -123,6 +123,8 @@ reasons are in `docs/principles.md`.
 - `histogram.bin(10)` or `histogram.bin([0, 1, 5, 20])` moves each value to the
   start of its bin, with the same sizes and edges as `ts.bin`, so
   `ts.distribution(start, end).bin(10)` bins by value.
+- `mask=` on `all`, `any`, `equals` and `unknown_intervals`, as on `mean`
+  (#300).
 - `ts.map(function)` applies a function to the value at each time, the default
   included (#170). `map(function, default=x)` uses `x` as the default instead,
   without calling the function for it, like `operation`, and so does

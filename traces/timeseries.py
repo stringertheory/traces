@@ -883,10 +883,12 @@ class TimeSeries:
             result.compact()
         return result
 
-    def unknown_intervals(self, start=None, end=None):
+    def unknown_intervals(self, start=None, end=None, *, mask=None):
         """List of the (start, end) of each longest stretch of time in
         which the value is UNKNOWN. Leaving out `start` or `end` means
-        from the beginning or to the end of time.
+        from the beginning or to the end of time. With `mask`, only the
+        time at which the mask is truthy counts; a mask that is UNKNOWN
+        raises.
 
             >>> ts = TimeSeries({0: 1, 5: UNKNOWN, 8: 2})
             >>> ts.unknown_intervals()
@@ -895,14 +897,23 @@ class TimeSeries:
             [(5, 8)]
 
         """
+        spans = [(start, end)]
+        if mask is not None:
+            spans = self._masked_periods(
+                "unknown_intervals",
+                -infinity.inf if start is None else start,
+                infinity.inf if end is None else end,
+                mask,
+            )
         result = []
-        for t0, t1, value in self.iterperiods(start, end):
-            if value is not UNKNOWN:
-                continue
-            if result and result[-1][1] == t0:
-                result[-1] = (result[-1][0], t1)
-            else:
-                result.append((t0, t1))
+        for s0, s1 in spans:
+            for t0, t1, value in self.iterperiods(s0, s1):
+                if value is not UNKNOWN:
+                    continue
+                if result and result[-1][1] == t0:
+                    result[-1] = (result[-1][0], t1)
+                else:
+                    result.append((t0, t1))
         return result
 
     def shift(self, delta):
@@ -1957,11 +1968,15 @@ class TimeSeries:
             for t0, t1, value in periods
         )
 
-    def all(self, start=None, end=None, unknown="raise"):
+    def all(self, start=None, end=None, unknown="raise", *, mask=None):
         """Whether the value is truthy at all times from `start` to `end`.
         Leaving them out means all time, so the default counts too.
 
         Args:
+
+            mask (:obj:`TimeSeries`, optional): Only count the time at
+                which the mask is truthy, as for `mean`. If no time
+                counts, the answer is True, like `all([])`.
 
             unknown: What to do if the value is UNKNOWN for some of the
                 time: "raise" (default), "exclude" that time, or
@@ -1975,13 +1990,17 @@ class TimeSeries:
             False
 
         """
-        return self._all_or_any("all", start, end, unknown)
+        return self._all_or_any("all", start, end, mask, unknown)
 
-    def any(self, start=None, end=None, unknown="raise"):
+    def any(self, start=None, end=None, unknown="raise", *, mask=None):
         """Whether the value is truthy at some time from `start` to `end`.
         Leaving them out means all time, so the default counts too.
 
         Args:
+
+            mask (:obj:`TimeSeries`, optional): Only count the time at
+                which the mask is truthy, as for `mean`. If no time
+                counts, the answer is False, like `any([])`.
 
             unknown: What to do if the value is UNKNOWN for some of the
                 time: "raise" (default), "exclude" that time, or
@@ -1995,11 +2014,17 @@ class TimeSeries:
             False
 
         """
-        return self._all_or_any("any", start, end, unknown)
+        return self._all_or_any("any", start, end, mask, unknown)
 
-    def _all_or_any(self, name, start, end, unknown):
+    def _all_or_any(self, name, start, end, mask, unknown):
         periods = self._weighted_periods(
-            name, f"ts.{name}({{}})", start, end, unknown=unknown, finite=False
+            name,
+            f"ts.{name}({{}})",
+            start,
+            end,
+            mask=mask,
+            unknown=unknown,
+            finite=False,
         )
         # `all` stops at a falsy value, `any` at a truthy one
         stop = name == "any"
@@ -2899,7 +2924,7 @@ class TimeSeries:
 
     __hash__ = None
 
-    def equals(self, other, start=None, end=None, tolerance=None):
+    def equals(self, other, start=None, end=None, tolerance=None, *, mask=None):
         """Whether two time series have the same value at all times from
         `start` up to, but not including, `end`.
 
@@ -2913,6 +2938,10 @@ class TimeSeries:
 
             end (optional): Only compare before this time. By default,
                 compare until the end of time.
+
+            mask (:obj:`TimeSeries`, optional): Only compare at the times
+                at which the mask is truthy. A mask that is UNKNOWN
+                raises.
 
             tolerance (optional): Numbers that are at most this far
                 apart count as the same.
@@ -2934,16 +2963,24 @@ class TimeSeries:
             msg = f"can only compare with a TimeSeries, got {other!r}"
             raise TypeError(msg)
         start, end = self._check_span(start, end)
+        spans = [(start, end)]
+        if mask is not None:
+            # all of it first, so that a mask that is UNKNOWN anywhere raises
+            spans = list(self._masked_periods("equals", start, end, mask))
 
         def values_differ(time):
             return not _same_value(self[time], other[time], tolerance)
 
-        return not values_differ(start) and not any(
-            values_differ(time)
-            for ts in (self, other)
-            for time in ts._d.islice(
-                ts._d.bisect_right(start), ts._d.bisect_left(end)
+        return not any(
+            values_differ(t0)
+            or any(
+                values_differ(time)
+                for ts in (self, other)
+                for time in ts._d.islice(
+                    ts._d.bisect_right(t0), ts._d.bisect_left(t1)
+                )
             )
+            for t0, t1 in spans
         )
 
     @staticmethod
